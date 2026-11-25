@@ -1,0 +1,81 @@
+"""Optional read-only commentary based solely on numeric market measurements."""
+import os
+import json
+import math
+import httpx
+
+class AIUnavailable(Exception):
+    pass
+
+PROVIDERS = {
+    "groq": ("GROQ_API_KEY", "GROQ_MODEL", "llama-3.3-70b-versatile"),
+    "gemini": ("GEMINI_API_KEY", "GEMINI_MODEL", "gemini-2.5-flash"),
+    "opencode": ("OPENCODE_API_KEY", "OPENCODE_MODEL", "deepseek-v4-flash-free"),
+}
+
+def configured_providers():
+    return {p: bool(os.getenv(fields[0], "").strip()) for p, fields in PROVIDERS.items()}
+
+def _prompt(asset_id, candles, technical):
+    safe = []
+    for c in candles[-60:]:
+        v = {k: round(float(c[k]), 8) for k in ("open", "high", "low", "close")}
+        v['time'] = int(c['time'])
+        if not all(math.isfinite(n) for n in v.values()):
+            raise AIUnavailable('Invalid candles')
+        safe.append(v)
+    indicators = {k: round(float(v), 6) for k, v in technical.get('indicators', {}).items()}
+    return ("اشرح المؤشرات بالعربية في ثلاث جمل قصيرة، مع التحذير من المخاطر. "
+            "لا تعطِ أوامر تداول أو ضمان نجاح، ولا تغيّر الإشارة الفنية.\n"
+            + json.dumps({'asset_id': int(asset_id), 'timeframe_seconds': 60,
+                          'candles': safe, 'signal': technical['signal'],
+                          'indicators': indicators}, ensure_ascii=False))
+
+async def explain(asset_id, candles, technical, selected='auto', client=None):
+    if os.getenv('AI_ANALYSIS_ENABLED', '0') != '1':
+        raise AIUnavailable('AI disabled')
+    if selected not in ('auto', *PROVIDERS):
+        raise AIUnavailable('Invalid provider')
+    configured = configured_providers()
+    options = [p for p in PROVIDERS if configured[p]] if selected == 'auto' else [selected]
+    if not any(configured.get(p) for p in options):
+        raise AIUnavailable('No API key available')
+    prompt = _prompt(asset_id, candles, technical)
+    async def call(c):
+        for name in options:
+            if not configured[name]:
+                continue
+            keyvar, modelvar, default = PROVIDERS[name]
+            model = os.getenv(modelvar, default)
+            try:
+                if name == 'gemini':
+                    r = await c.post(
+                        'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+                        headers={'x-goog-api-key': os.environ[keyvar]},
+                        json={'contents':[{'parts':[{'text': prompt}]}],
+                              'generationConfig': {'temperature': 0.2, 'maxOutputTokens': 450}})
+                    r.raise_for_status()
+                    answer = ''.join(part.get('text','') for candidate in r.json().get('candidates',[])
+                                     for part in candidate.get('content',{}).get('parts',[]))
+                else:
+                    url = ('https://api.groq.com/openai/v1/chat/completions' if name == 'groq'
+                           else 'https://opencode.ai/zen/v1/chat/completions')
+                    r = await c.post(
+                        url, headers={'Authorization':'Bearer ' + os.environ[keyvar]},
+                        json={'model': model,
+                              'messages':[{'role':'user','content':prompt}],
+                              'temperature':0.2,'max_tokens':300})
+                    r.raise_for_status()
+                    answer = r.json()['choices'][0]['message']['content']
+                if not isinstance(answer, str) or not answer.strip():
+                    continue
+                return {'provider': name, 'model': model,
+                        'explanation': answer.strip()[:3000],
+                        'technical_signal': technical['signal']}
+            except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
+                continue
+        raise AIUnavailable('AI providers unavailable: check keys, models and quota')
+    if client is not None:
+        return await call(client)
+    async with httpx.AsyncClient(timeout=18, follow_redirects=False) as c:
+        return await call(c)

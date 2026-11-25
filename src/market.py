@@ -2,7 +2,7 @@ import asyncio
 import os
 import time
 import math
-from ExpertOptionsToolsV2.expertoption.asyncronous import ExpertOptionAsync
+from src.eo_adapter import create_readonly_client
 from ExpertOptionsToolsV2.constants import SERVERS
 import pandas as pd
 
@@ -35,7 +35,7 @@ class Market:
         server = os.getenv('EXPERT_OPTION_SERVER', 'EUROPE')
         if server not in SERVERS:
             raise ValueError('Invalid server')
-        self.client = ExpertOptionAsync(token, demo=True, url=SERVERS[server])
+        self.client = create_readonly_client(token, SERVERS[server])
         for method in ('debug','info','warning','error'):
             setattr(self.client.logger,method,lambda *args,**kwargs: None)
         # Prevent trade-execution messages in this application.

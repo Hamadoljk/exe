@@ -15,7 +15,11 @@ from src.ai import AIUnavailable, choose_frame, configured_providers, explain
 from src.market import Market, PREFERRED
 from src.signals import analyze, choose_best, stability_metric, evaluate_historical_signals
 
+from src.research import Journal
+
 market=Market()
+journal=Journal()
+research_error=None
 log=logging.getLogger("uvicorn.error")
 results={}
 frame_cache={}
@@ -73,9 +77,13 @@ async def update_one(asset_id,frame):
         scan_state.update(asset=asset_id,timeframe=frame)
         rows=await market.candles(asset_id,frame)
         analysis=analyze(rows,timeframe=frame)
+        try:
+            await asyncio.to_thread(journal.observe,asset_id,frame,rows,analysis,a.get('profit'))
+        except Exception as exc:
+            log.warning('Research journal unavailable: %s',type(exc).__name__)
         cache=frame_cache.setdefault(asset_id,{})
         cache[frame]={"analysis":analysis,"candles":rows,"at":time.time()}
-        opts=[v["analysis"] for v in cache.values()]
+        opts=[analyze(v["candles"],timeframe=k) for k,v in cache.items()]
         best=choose_best(opts)
         if best:
             item=cache[best["timeframe"]]
@@ -289,14 +297,6 @@ def live(asset_id:int):
     scan=public_result(asset_id)
     tf=scan.get("timeframe") or 60
     streamed=market.live_snapshot(asset_id,tf)
-    if not streamed["fresh"] and tf!=60:
-        # A one-minute live tick belongs to its enclosing 5m/15m candle.
-        # Never insert a 1m bar into a 5m/15m chart as if it were complete.
-        lower=market.live_snapshot(asset_id,60)
-        if lower["fresh"] and lower["candle"]:
-            bar=dict(lower["candle"])
-            bar["time"]=(bar["time"]//tf)*tf
-            streamed=dict(lower,candle=bar,source="websocket_60_aggregated")
     candles=list(scan.get("candles") or [])
     if streamed["fresh"] and streamed["candle"]:
         r=streamed["candle"]
@@ -309,7 +309,7 @@ def live(asset_id:int):
         elif not candles or r["time"]>candles[-1]["time"]:
             candles.append(r)
     candles=candles[-120:]
-    provisional=analyze(candles,timeframe=tf,include_forming=True) if candles else None
+    provisional=analyze(candles,timeframe=tf) if candles else None
     if provisional:
         provisional=dict(provisional,signal="WAIT",direction="flat",validated=False,
                          reason="إشارات التداول موقوفة لحين التحقق من النتائج.")
@@ -341,7 +341,7 @@ def stable():
         indicators=analysis["indicators"]
         observed.append({"id":a["id"],"name":a["name"],
                          "payout":a["profit"],"regime":analysis["regime"],
-                         "signal":analysis["signal"],"trend":analysis["trend"],
+                         "signal":"WAIT","trend":analysis["trend"],
                          "atr_percent":indicators["ATR%"],
                          "return_volatility_percent":indicators["Volatility%"],
                          "score":metric,"last_scan":cached["at"]})
@@ -371,7 +371,8 @@ async def ai_review(asset_id:int, lang:str='ar'):
     if os.getenv("AI_ANALYSIS_ENABLED","0")!="1":
         raise HTTPException(503,"AI disabled in Railway Variables")
     candidates=frame_cache.get(asset_id,{})
-    opts=[item["analysis"] for item in candidates.values() if item["analysis"]["indicators"]]
+    opts=[analyze(item["candles"],timeframe=tf) for tf,item in candidates.items()]
+    opts=[x for x in opts if x["indicators"]]
     if not opts:
         raise HTTPException(422,"Awaiting valid candles for this asset")
     cache_key=(asset_id,lang)
@@ -384,9 +385,10 @@ async def ai_review(asset_id:int, lang:str='ar'):
     if not chosen:
         raise HTTPException(422,"Insufficient data for AI timeframe selection")
     frame=chosen["timeframe"]
-    rows=candidates[frame]["candles"]
+    rows=[r for r in candidates[frame]["candles"] if r["time"]+frame<=time.time()]
     try:
-        report=await explain(asset_id,rows,chosen,timeframe=frame,lang=lang)
+        diagnostic=dict(chosen,signal="WAIT",direction="flat",next_candle={"scenario":"unvalidated"},validated=False)
+        report=await explain(asset_id,rows,diagnostic,timeframe=frame,lang=lang)
     except AIUnavailable:
         raise HTTPException(503,"AI provider could not respond")
     response={"timeframe":frame,"signal":"WAIT","direction":"flat",
@@ -400,3 +402,16 @@ async def ai_review(asset_id:int, lang:str='ar'):
     response["research_signal"]=chosen["signal"]
     ai_cache[cache_key]={"at":time.time(),"report":response}
     return response
+
+@app.get("/api/research",dependencies=[Depends(auth)])
+def research(asset_id:int|None=None):
+    if asset_id is not None and known(asset_id) is None:
+        raise HTTPException(404,"Unknown market")
+    try:
+        return journal.summary(asset_id)
+    except Exception:
+        raise HTTPException(503,"Research journal unavailable")
+
+@app.get("/api/release")
+def release():
+    return {"version":"4.0-research","signals_enabled":False}

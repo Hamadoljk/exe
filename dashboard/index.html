@@ -80,6 +80,32 @@ html[dir=ltr] .market-item.selected{border-left:3px solid var(--blue);border-rig
 @media(max-width:1200px){.shell{grid-template-columns:minmax(345px,375px) minmax(0,1fr)}.market-item{grid-template-columns:26px minmax(130px,1fr) 42px 48px 20px}.spark{width:48px}}
 @media(max-width:770px){.shell{grid-template-columns:1fr}.side{height:345px}.market-item{grid-template-columns:28px minmax(145px,1fr) 42px 60px 18px;min-height:65px}.spark{width:60px}.live-pill{font-size:11px}.hero-tools{gap:6px}}
 
+
+/* Research edition: restrained motion, contrast and responsive trading workspace. */
+:root{--bg:#070b14;--surface:#111a2a;--panel:#172339;--panel2:#1d2a43;--border:#293b55;--green:#2dd9b1;--blue:#7c9dff;--radius:19px}
+body{background:radial-gradient(ellipse at 13% 0%,#132b4b 0,transparent 40%),radial-gradient(ellipse at 90% 55%,#13243a 0,transparent 42%),var(--bg)}
+.topbar{background:#0a101deb;box-shadow:0 6px 22px #0004}.brand{letter-spacing:.08em}.brand b{background:linear-gradient(95deg,#4ce7d1,#83a8ff);background-clip:text;-webkit-background-clip:text;color:transparent}
+.panel{background:linear-gradient(145deg,#152135 0%,#101929 90%);box-shadow:0 12px 35px #0003;transition:border-color .22s,box-shadow .22s}
+.panel:hover{border-color:#486184}.primary{background:linear-gradient(120deg,#285bd0,#206b9c);transition:transform .18s,filter .18s}.primary:hover{filter:brightness(1.12);transform:translateY(-1px)}
+button:focus-visible,input:focus-visible{outline:2px solid #90baff;outline-offset:3px}
+.market-item{transition:background .18s,border-color .18s;grid-template-columns:26px minmax(120px,1fr) 42px 60px 20px 18px}.market-name{white-space:normal;overflow-wrap:anywhere;overflow:visible;line-height:1.4}
+.market-item.selected{background:linear-gradient(90deg,#20364e,#1b3854);box-shadow:inset 0 0 15px #568bff15}
+.dot.ok{animation:livePulse 2.8s infinite}.arrow-circle{transition:background .25s,color .25s}
+@keyframes livePulse{0%,100%{box-shadow:0 0 0 0 #2dd9b140}50%{box-shadow:0 0 0 6px #2dd9b100}}
+@keyframes entrance{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
+@keyframes sweep{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
+.main-col>.panel,.overview,.side{animation:entrance .4s ease both}
+.chart-area{background:linear-gradient(180deg,#0d1424,#111c2f)}
+.research-lab{padding:20px 23px;overflow:hidden}.lab-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.lab-state{color:#f5cf80;background:#47392466;border:1px solid #856b3e;border-radius:999px;padding:5px 10px;font-size:12px}
+.lab-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}.lab-kpi{background:#0d1727;border:1px solid #2a3b56;border-radius:13px;padding:12px;min-width:0}.lab-kpi span{font-size:12px;color:#a5b4cf;display:block}.lab-kpi b{font-size:24px;font-variant-numeric:tabular-nums;display:block;margin-top:3px}
+.lab-track{height:7px;display:flex;overflow:hidden;background:#2b3549;border-radius:99px;margin:10px 0}.lab-track i{height:100%;display:block;transition:width .45s ease}.lab-track .hit{background:#2dd9b1}.lab-track .miss{background:#f06c83}
+.lab-table-wrap{overflow:auto;max-height:280px;margin-top:12px}.lab-table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}.lab-table td,.lab-table th{padding:10px 9px;text-align:start;border-bottom:1px solid #2a3b56}.lab-table th{position:sticky;top:0;background:#152135;color:#acbad3}
+.lab-controls{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.lab-controls button{padding:7px 11px;font-size:12px}
+#validationWarning{background:#30283b;border-color:#6f5268;color:#f0cddd}
+#researchNote{color:#b5c2dc;font-size:12px;line-height:1.75}
+@media(max-width:770px){.research-lab{padding:14px}.lab-grid{grid-template-columns:repeat(2,1fr)}.market-item{grid-template-columns:26px minmax(120px,1fr) 40px 58px 18px 16px;gap:5px}.market-name{font-size:12px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head><body>
 <header class="topbar"><div class="brand">EO <b>INTELLIGENCE</b></div><div class="statusbar"><button id="languageToggle" class="language-toggle" type="button">English</button><span id="statusLight" class="dot"></span><span id="status">جارٍ الفحص</span><span class="status-label small" id="connectionDetail"></span></div></header>
@@ -93,7 +119,7 @@ html[dir=ltr] .market-item.selected{border-left:3px solid var(--blue);border-rig
 <section class="panel indicators-card"><div class="flex"><h2 class="heading" id="indicatorsHeading">المؤشرات والترند</h2><small class="quiet" id="indicatorPeriod">—</small></div><div class="metrics" id="metrics"></div><div class="quiet small" style="margin-top:12px">EMA · MACD · RSI · ATR · تقلب السعر. تحليل بلا تنفيذ صفقات.</div></section>
 </div>
 <section class="panel report-card"><div class="report-body"><div class="flex"><h2 class="heading" id="aiHeading">تقرير الذكاء الاصطناعي</h2><span class="badge-ai" id="provider">Groq / Gemini / OpenCode</span></div><div class="report-text" id="aiText">سيختار النظام أفضل إطار من الأطر التي وصلت بياناتها عند طلب التحليل.</div><div class="quiet small" id="reportNote">لا تُرسل مفاتيح المنصة أو بيانات الحساب لمزودي AI.</div><div style="margin-top:14px"><button class="secondary" id="exportButton">↓ حفظ صورة التحليل PNG</button></div></div><div class="snapshot"><div class="flex"><b>لقطة التحليل</b><small class="quiet" id="snapshotTime">مباشر عند توفر البيانات</small></div><canvas id="snapshotCanvas" aria-label="صورة الرسم والتحليل"></canvas><div class="small quiet">صورة مولّدة من بيانات الشموع، وليست توقعاً بصرياً.</div></div></section>
-<footer id="legalDisclaimer">التحليل معلوماتي؛ لا ضمانات للاتجاه أو الأرباح. الأسواق غير المتاحة من الوسيط تُعرض بحالة «غير متاح» ولا تُختلق لها أسعار.</footer>
+<section id="researchLab" class="panel research-lab"><div class="lab-top"><h2 class="heading" id="labTitle">مختبر جودة التحليل</h2><span class="lab-state" id="labState">اختبار افتراضي • لا تداول</span></div><p class="quiet small" id="labIntro">يسجل النظام اختبارات الشموع المستقبلية قبل بدايتها، ثم يقارنها بالبيانات الفعلية بعد الإغلاق.</p><div class="lab-controls"><button class="secondary" id="labAll">كل الأسواق</button><button class="secondary" id="labSelected">السوق المختار</button><button class="secondary" id="labExport">تصدير JSON</button></div><div class="lab-grid"><div class="lab-kpi"><span id="labMatchLabel">مطابقة الاتجاه</span><b id="labMatch">—</b></div><div class="lab-kpi"><span id="labMissLabel">غير مطابق</span><b id="labMiss">—</b></div><div class="lab-kpi"><span id="labPendingLabel">قيد القياس</span><b id="labPending">—</b></div><div class="lab-kpi"><span id="labRateLabel">نسبة المطابقة المقاسة</span><b id="labRate">—</b></div></div><div class="lab-track" aria-hidden="true"><i class="hit" id="labHitBar" style="width:0%"></i><i class="miss" id="labMissBar" style="width:0%"></i></div><div id="researchNote" role="status">بانتظار سجل الاختبار.</div><div class="lab-table-wrap"><table class="lab-table"><thead><tr><th id="labFrameCol">الفترة</th><th id="labObservedCol">العينة</th><th id="labRatioCol">المطابقة</th><th id="labWaitingCol">قيد القياس</th></tr></thead><tbody id="labRows"></tbody></table></div></section><footer id="legalDisclaimer">التحليل معلوماتي؛ لا ضمانات للاتجاه أو الأرباح. الأسواق غير المتاحة من الوسيط تُعرض بحالة «غير متاح» ولا تُختلق لها أسعار.</footer>
 </div></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -479,5 +505,39 @@ $('languageToggle').onclick=()=>{
 setInterval(pollLive,2000);
 setInterval(()=>{if(filter==='stable'&&Date.now()-stableFetchAt>12000)refreshStable()},12000);
 
+
+let researchData=null,researchScope='all',researchBusy=false;
+const labText={ar:{title:'مختبر جودة التحليل',state:'اختبار افتراضي • لا تداول',intro:'تسجيل اختبار الشمعة المستقبلية قبل بدايتها، ثم قياس اتجاهها بعد الإغلاق. لا تُعرض إشارة دخول.',all:'كل الأسواق',selected:'السوق المختار',export:'تصدير JSON',match:'مطابقة الاتجاه',miss:'غير مطابق',pending:'قيد القياس',rate:'نسبة المطابقة المقاسة',frame:'الفترة',sample:'العينة',ratio:'المطابقة',wait:'قيد القياس',note:'هذا قياس تجريبي لاتجاه فتح وإغلاق الشمعة، وليس نتيجة صفقة أو نسبة ربح. التعادل والبيانات المفقودة منفصلان. السجل محلي وقد يضيع عند إعادة النشر.',unavailable:'لم تصل بيانات الاختبار بعد.',ties:'تعادل',missing:'بيانات مفقودة'},en:{title:'Research quality lab',state:'Paper research • no trades',intro:'Record a future candle test before it begins and measure direction after it closes. No entry signals.',all:'All markets',selected:'Selected market',export:'Export JSON',match:'Directional matches',miss:'Mismatches',pending:'Pending',rate:'Observed match rate',frame:'Timeframe',sample:'Sample',ratio:'Match rate',wait:'Pending',note:'Experimental open-to-close direction test, not executed trade performance or profit. Ties and missing data are separate. Local records may reset on redeploy.',unavailable:'No research observations yet.',ties:'Ties',missing:'Missing'}};
+function labRender(){
+ const l=labText[language]||labText.ar,d=researchData;
+ const labels={labTitle:'title',labState:'state',labIntro:'intro',labAll:'all',labSelected:'selected',labExport:'export',labMatchLabel:'match',labMissLabel:'miss',labPendingLabel:'pending',labRateLabel:'rate',labFrameCol:'frame',labObservedCol:'sample',labRatioCol:'ratio',labWaitingCol:'wait'};
+ for(const [id,k] of Object.entries(labels))setText(id,l[k]);
+ setText('labMatch',d?.matches??'—');setText('labMiss',d?.misses??'—');setText('labPending',d?.pending??'—');
+ setText('labRate',d?.match_rate!=null?(d.match_rate*100).toFixed(1)+'%':'—');
+ $('labHitBar').style.width=(d?.match_rate!=null?d.match_rate*100:0)+'%';$('labMissBar').style.width=(d?.match_rate!=null?(1-d.match_rate)*100:0)+'%';
+ setText('researchNote',d?l.note+' '+l.ties+': '+d.ties+' · '+l.missing+': '+d.missing:l.unavailable);
+ const tbody=$('labRows');tbody.replaceChildren();
+ for(const f of d?.frames||[]){const row=document.createElement('tr'),n=(f.matches||0)+(f.misses||0);for(const v of [f.frame/60+'m',n,n?((f.matches||0)/n*100).toFixed(1)+'%':'—',f.pending||0]){const cell=document.createElement('td');cell.textContent=v;row.append(cell)}tbody.append(row)}
+ $('labExport').disabled=!d;
+}
+async function loadLab(){
+ if(researchBusy||$('dashboard').hidden)return;
+ if(researchScope==='selected'&&selected===null)return;
+ researchBusy=true;const scope=researchScope,id=selected;
+ try{const data=await api('/api/research'+(scope==='selected'?'?asset_id='+id:''));
+ if(researchScope===scope&&(scope==='all'||selected===id))researchData=data;}
+ catch(e){researchData=null}
+ finally{researchBusy=false;labRender()}
+}
+$('labAll').onclick=()=>{researchScope='all';researchData=null;labRender();loadLab()};
+$('labSelected').onclick=()=>{researchScope='selected';researchData=null;labRender();loadLab()};
+$('labExport').onclick=()=>{if(!researchData)return;const url=URL.createObjectURL(new Blob([JSON.stringify(researchData,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='eo-research.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+const previousLocalize=localize;
+localize=function(){previousLocalize();labRender()};
+const previousRender=render;
+render=function(){previousRender();setText('signalWord',language==='en'?'Research only':'بحث فقط');$('signalWord').className='warn';setText('nextLabel',language==='en'?'Not validated':'غير مثبت');setText('nextArrow','↔');};
+setInterval(loadLab,15000);
+
 showLogin();refresh();setInterval(refresh,12000);
+setTimeout(loadLab,3000);
 </script></body></html>

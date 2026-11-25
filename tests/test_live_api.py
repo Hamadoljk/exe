@@ -63,7 +63,8 @@ class LiveApiTests(unittest.TestCase):
                     self.assertEqual(response.status_code,200)
                     data=response.json()
                     self.assertEqual(data["timeframe"],300)
-                    self.assertTrue(data["stream_fresh"])
+                    self.assertFalse(data["stream_fresh"])
+                    self.assertEqual(data["candles"][-1]["time"],base-300)
                     self.assertEqual(data["candles"][-1]["time"]%300,0)
                 finally:
                     module.market.assets=old

@@ -1,5 +1,6 @@
 import unittest
 import os
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 from src.signals import analyze
 from dashboard.app import app
@@ -18,7 +19,7 @@ class Tests(unittest.TestCase):
     def test_stale(self):
         self.assertEqual(analyze([{'time':i*60,'close':i} for i in range(70)],100000)['signal'],'WAIT')
     def test_auth(self):
-        with unittest.mock.patch.dict(os.environ,{'DASHBOARD_PASSWORD':'test-only','EO_AUTHORIZED':'0'}):
+        with patch.dict(os.environ,{'DASHBOARD_PASSWORD':'test-only','EO_AUTHORIZED':'0'}):
             with TestClient(app) as c:
                 self.assertEqual(c.get('/health').status_code,200)
                 self.assertEqual(c.get('/api/assets').status_code,401)

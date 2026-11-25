@@ -1,34 +1,29 @@
-# EO Market Intelligence
+# EO / Market Intelligence — read-only analyzer
 
-An Arabic responsive dashboard built with FastAPI to analyze Expert Option OHLC candles with read-only technical rules and optional explanations from Groq, Gemini or OpenCode Zen.
+Arabic, responsive FastAPI dashboard for Expert Option market OHLC data retrieved **only through the user's authorized session token**, with technical trends and ranging-market detection.
 
-## Deploy
+## Features
+- All assets returned by the platform via `assets` are listed, including closed ones. The names from the user's screenshots are prioritized; requested names missing from the token response are labelled **unavailable** without fabricated prices or payouts.
+- Continuous market scanning of active assets. 1-, 5- and 15-minute candles are scanned in rounds, with selected assets prioritized. It may take time to scan large lists.
+- Trend/ranging/quiet/high-volatility classification from EMA9, EMA21, EMA50, MACD, RSI, ATR and return volatility. WAIT is shown when the evidence is not sufficient.
+- A technical default timeframe is selected using the available valid candle intervals. The optional AI report chooses between available frames, explains the findings and generates a market chart snapshot with a direction arrow.
+- Groq, Gemini and OpenCode Zen are available through Railway Variables. AI requests are on-demand for the selected asset and cached to avoid unnecessary provider costs.
+- Password-only browser login; no username field. Backend has no trade execution endpoint. The broker WebSocket messages are allowlisted, with only market-data requests.
 
-The Railway service is connected to `Hamadoljk/exe` main branch. Railway builds the app from the included Dockerfile. Health check: `/health`. No private keys are checked into GitHub.
+## Railway Variables
+`DASHBOARD_PASSWORD`: unique strong password
+`EXPERT_OPTION_TOKEN`: authorized EO session token
+`EO_AUTHORIZED=1`: enable only when authorized
+`EXPERT_OPTION_SERVER=EUROPE`
+`AI_ANALYSIS_ENABLED=1`: enable optional AI calls
+`AI_PROVIDER=auto`
+`GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENCODE_API_KEY`: configured privately on Railway. Do not put values in source, chat or GitHub.
 
-Set **Railway Variables** on service `exe`:
+Optional model IDs: `GROQ_MODEL=llama-3.3-70b-versatile`, `GEMINI_MODEL=gemini-2.5-flash`, `OPENCODE_MODEL=mimo-v2.5-free`. Pricing, quotas and model identifiers can change.
 
-| Name | Value |
-|---|---|
-| `DASHBOARD_PASSWORD` | Your own unique strong password |
-| `EXPERT_OPTION_TOKEN` | Your authorized session token |
-| `EO_AUTHORIZED` | `1` ONLY after verifying the platform permits this connection |
-| `EXPERT_OPTION_SERVER` | `EUROPE` |
-| `AI_ANALYSIS_ENABLED` | `1` only after adding a provider key and reviewing its billing |
-| `AI_PROVIDER` | `auto` or `groq` / `gemini` / `opencode` |
-| `GROQ_API_KEY` | Optional Groq API key |
-| `GEMINI_API_KEY` | Optional Google Gemini API key |
-| `OPENCODE_API_KEY` | Optional OpenCode Zen API key |
+## Debugging
+After deployment, sign in and view the connection status on the dashboard. A safe error code is returned by `/api/status`; it contains no token value. Railway runtime logs contain only the stage and error **type**, not exception messages.
 
-Optional model IDs: `GROQ_MODEL=llama-3.3-70b-versatile`, `GEMINI_MODEL=gemini-2.5-flash`, `OPENCODE_MODEL=mimo-v2.5-free`. Provider availability, cost and model identifiers may change. OpenCode means the OpenCode **Zen** API, not the local terminal coding agent.
+The pinned unofficial library has an upstream constructor bug and uses an obsolete `websockets` keyword; `src/eo_adapter.py` repairs both without weakening TLS checks. If the platform denies unauthorised sessions or changes protocol, the application must show an explicit error rather than fabricated trading data.
 
-Generate a Railway domain in service networking. Sign in with HTTP Basic username `admin` and your `DASHBOARD_PASSWORD`.
-
-## Safety & testing
-
-- All API requests to Expert Option are gated by `EO_AUTHORIZED=1`. The connection uses the third-party `ExpertOptionsToolsV2` Python library pinned to a source commit. The application blocks non-allowlisted outbound messages, but this does not independently establish the platform permits unofficial access.
-- The dashboard **never places trades**. It reads assets and candles and computes rules-based indicators (EMA, RSI, MACD).
-- AI explanation runs only on user request and only sends asset ID, last numeric OHLC candles, the indicator readings, and a rule-derived label to the chosen provider. No Expert Option token, cookies, user profile or account details are included.
-- Technical CALL/PUT/WAIT indicators are not trained AI predictions. No backtesting or live market access has been verified; do not interpret the output as an odds estimate or guarantee.
-- `DASHBOARD_PASSWORD` is mandatory. Leave all API keys in Railway Variables, not GitHub. API usage may incur provider fees.
-- Local: `pip install -r requirements.txt`, `python main.py`. Unit tests: `pip install httpx` then `python -m unittest discover -s tests -v`.
+No trade commands, success percentages, or guaranteed forecasts are provided. The profit % displayed beside a market is the platform's quoted payout, not probability of profit. The strength /100 reflects agreement of technical indicators, not calibrated success accuracy.

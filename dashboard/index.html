@@ -1,16 +1,208 @@
-<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EO Intelligence</title><style>
-*{box-sizing:border-box}body{margin:0;background:#0c0e17;color:#eef1ff;font:15px system-ui,Tahoma}header{display:flex;justify-content:space-between;padding:20px 28px;border-bottom:1px solid #292d41}strong{letter-spacing:1px;color:#66e4c6}main{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;padding:16px;max-width:1600px;margin:auto}.panel{background:#191c2c;border:1px solid #303449;border-radius:14px;padding:18px}h2,h3{margin:0 0 14px}small,.muted{color:#a3acc5}input,button{font:inherit;color:inherit;background:#24283b;border:1px solid #3a4058;border-radius:8px;padding:11px}input{width:100%}button{cursor:pointer}button:hover{border-color:#66e4c6}#assets{height:76vh;overflow:auto;margin:12px -10px}.asset{width:100%;display:grid;grid-template-columns:1fr 46px 66px 22px;gap:8px;align-items:center;border:0;border-bottom:1px solid #303449;border-radius:0;text-align:right;background:transparent;padding:13px 8px}.asset.active{background:#2c324c}.asset span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.payout{color:#6b9bff}.up{color:#36d9a5}.down{color:#ff6d89}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}#signal{font-size:42px;font-weight:800}canvas{width:100%;height:350px;display:block}#metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.metric{background:#24283a;border-radius:8px;padding:10px}#login{max-width:380px;margin:15vh auto}#login button{width:100%;margin-top:12px}#analysisText{line-height:1.9;white-space:pre-wrap}footer{color:#a3acc5;padding:16px;font-size:12px}@media(max-width:800px){main{grid-template-columns:1fr}#assets{height:250px}.grid{grid-template-columns:1fr}canvas{height:260px}}[hidden]{display:none!important}
-</style><header><strong dir="ltr">EO / INTELLIGENCE</strong><span id="status">—</span></header><div id="login" class="panel" hidden><h2>لوحة التحليل</h2><input id="password" type="password" placeholder="كلمة المرور" autocomplete="current-password"><button id="enter">دخول</button><p id="error"></p></div><main id="main" hidden><aside class="panel"><h3>الأسواق</h3><small id="progress">—</small><input id="search" placeholder="بحث عن أصل"><div id="assets"></div></aside><section><div class="panel"><small id="tf">اختيار الإطار الزمني تلقائياً</small><h2 id="name">الأسواق المتاحة</h2><div id="price">—</div><canvas id="chart"></canvas><small id="updated">—</small></div><div class="grid"><div class="panel"><small>اتجاه المؤشرات</small><div id="signal">—</div><p id="reason"></p><button id="save">حفظ صورة التحليل</button></div><div class="panel"><h3>المؤشرات الفنية</h3><div id="metrics"></div></div></div><div class="panel" style="margin-top:14px"><h3>قراءة الذكاء الاصطناعي</h3><div id="analysisText">—</div></div><footer>الأسهم تعبر عن توافق المؤشرات التاريخية، وليست ضماناً أو توقعاً مؤكداً. لا ينفذ الموقع صفقات.</footer></section></main><script>
-const $=x=>document.getElementById(x);let assets=[],selected=null,data={},busy=false;
-async function api(path,opts){const r=await fetch(path,{cache:'no-store',...opts});if(r.status===401){$('login').hidden=false;$('main').hidden=true;throw Error('Login required')}if(!r.ok)throw Error('Unavailable');return r.json()}
-$('enter').onclick=async()=>{try{await api('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});$('password').value='';$('login').hidden=true;refresh()}catch(e){$('error').textContent='تعذر الدخول'}};
-$('password').onkeydown=e=>{if(e.key==='Enter')$('enter').click()};
-function arrow(s){return s==='CALL'?'↑':s==='PUT'?'↓':'—'}
-function drawSpark(c,values){if(values.length<2)return;const x=c.getContext('2d'),lo=Math.min(...values),hi=Math.max(...values);x.strokeStyle=values.at(-1)>=values[0]?'#36d9a5':'#ff6d89';x.beginPath();values.forEach((v,i)=>{const a=i/(values.length-1)*64,b=21-(v-lo)/(hi-lo||1)*18;i?x.lineTo(a,b):x.moveTo(a,b)});x.stroke()}
-function list(){const root=$('assets');root.replaceChildren();for(const a of assets.filter(a=>a.name.toLowerCase().includes($('search').value.toLowerCase()))){const b=document.createElement('button');b.className='asset'+(selected===a.id?' active':'');const n=document.createElement('span');n.textContent=a.name+(a.active?'':' • مغلق');const p=document.createElement('span');p.className='payout';p.textContent=a.profit==null?'—':a.profit+'%';const c=document.createElement('canvas');c.width=66;c.height=24;c.style.cssText='width:66px;height:24px';drawSpark(c,a.spark||[]);const s=document.createElement('span');s.textContent=arrow(a.signal);s.className=a.signal==='CALL'?'up':a.signal==='PUT'?'down':'';b.append(n,p,c,s);b.onclick=()=>{selected=a.id;data={};render();refresh()};root.append(b)}}
-function chart(){const c=$('chart'),w=c.clientWidth||600,h=c.clientHeight||350,d=devicePixelRatio||1;c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);x.fillStyle='#191c2c';x.fillRect(0,0,w,h);x.strokeStyle='#303449';for(let i=1;i<6;i++){let y=h*i/6;x.beginPath();x.moveTo(0,y);x.lineTo(w,y);x.stroke()}const r=(data.candles||[]).slice(-80);if(!r.length)return;const lo=Math.min(...r.map(v=>v.low)),hi=Math.max(...r.map(v=>v.high)),y=v=>30+(hi-v)/(hi-lo||1)*(h-85),step=(w-65)/r.length;r.forEach((v,i)=>{let p=(i+.5)*step;x.fillStyle=x.strokeStyle=v.close>=v.open?'#36d9a5':'#ff6d89';x.beginPath();x.moveTo(p,y(v.high));x.lineTo(p,y(v.low));x.stroke();x.fillRect(p-step*.28,Math.min(y(v.open),y(v.close)),Math.max(1,step*.56),Math.max(1,Math.abs(y(v.open)-y(v.close))))});x.fillStyle=data.signal==='CALL'?'#36d9a5':data.signal==='PUT'?'#ff6d89':'#a3acc5';x.font='bold 36px sans-serif';x.fillText(arrow(data.signal),w-45,h/2);x.font='13px sans-serif';x.fillText(data.timeframe?data.timeframe/60+'m':'',12,h-12)}
-function render(){const a=assets.find(v=>v.id===selected);$('name').textContent=a?.name||'الأسواق المتاحة';$('tf').textContent=data.timeframe?(data.ai?'اختيار AI: ':'اختيار فني: ')+data.timeframe/60+' دقيقة':'بانتظار التحليل';$('price').textContent=data.candles?.length?data.candles.at(-1).close:'—';$('signal').textContent=arrow(data.signal)+' '+(data.signal==='CALL'?'صاعد':data.signal==='PUT'?'هابط':'انتظار');$('signal').className=data.signal==='CALL'?'up':data.signal==='PUT'?'down':'';$('reason').textContent=data.reason||'بانتظار بيانات حقيقية';$('analysisText').textContent=data.ai?data.ai.provider+' — '+data.ai.summary:'لا يوجد رد AI بعد';$('updated').textContent=data.at?new Date(data.at*1000).toLocaleString('ar-KW'):'—';$('metrics').replaceChildren();for(const [k,v] of Object.entries(data.indicators||{})){const m=document.createElement('div');m.className='metric';m.textContent=k+' '+Number(v).toPrecision(5);$('metrics').append(m)}chart()}
-$('search').oninput=list;window.onresize=chart;$('save').onclick=()=>{if(!data.candles?.length)return;const c=document.createElement('canvas'),src=$('chart');c.width=src.width;c.height=src.height+120;const x=c.getContext('2d');x.fillStyle='#191c2c';x.fillRect(0,0,c.width,c.height);x.drawImage(src,0,0);x.fillStyle='#fff';x.font='20px sans-serif';x.fillText($('name').textContent+' | '+$('signal').textContent+' | '+$('tf').textContent,15,src.height+35);x.font='16px sans-serif';x.fillText($('reason').textContent,15,src.height+70);const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download='EO-analysis.png';a.click()};
-async function refresh(){if(busy)return;busy=true;try{const s=await api('/api/status');$('login').hidden=true;$('main').hidden=false;$('status').textContent=({connected:'متصل عبر التوكن',connecting:'جارٍ الاتصال',configuration_required:'الاتصال غير مفعّل',connection_failed:'تعذر الاتصال'})[s.status]||s.status;$('progress').textContent=s.scanned+' / '+s.total+' تم تحليلها';assets=await api('/api/assets');if(selected===null&&assets.length)selected=assets.find(a=>a.active)?.id??null;list();const id=selected;if(id!==null&&s.status==='connected'){const r=await api('/api/analysis/'+id);if(id===selected)data=r}else data={};render()}catch(e){if(e.message!=='Login required'){$('status').textContent='البيانات غير متاحة';data={};render()}}finally{busy=false}}
-refresh();setInterval(refresh,10000);
-</script></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0e1a">
+<title>EO | مركز تحليل الأسواق</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0e1a;--surface:#151a2a;--panel:#1c2235;--panel2:#22293f;--border:#303851;--text:#f2f5ff;--muted:#a2acc9;--green:#1fd4a2;--red:#f06c83;--blue:#6196ff;--amber:#f5c973;--radius:17px}
+*{box-sizing:border-box}html,body{min-height:100%;margin:0}body{font:14px/1.6 system-ui,"Segoe UI",Tahoma,sans-serif;color:var(--text);background:radial-gradient(ellipse at 15% 0%,#17203b 0,transparent 37%),var(--bg)}
+button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.45}
+.topbar{position:sticky;top:0;z-index:12;height:71px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 26px;background:rgba(11,14,26,.95);backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
+.brand{font-size:21px;font-weight:900;letter-spacing:1px;direction:ltr;color:#fff}.brand b{color:var(--green)}
+.statusbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status-label{font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;margin-inline-end:5px;border-radius:99px;background:var(--amber)}.dot.ok{background:var(--green);box-shadow:0 0 12px #1fd4a276}.dot.bad{background:var(--red)}
+.shell{max-width:1780px;margin:auto;padding:19px;display:grid;grid-template-columns:345px minmax(0,1fr);gap:18px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 8px 32px #0002}
+.side{height:calc(100vh - 110px);position:sticky;top:90px;display:flex;flex-direction:column;overflow:hidden}
+.side-head{padding:22px 18px 13px}.flex{display:flex;align-items:center;justify-content:space-between;gap:12px}.heading{font-size:19px;font-weight:800;margin:0}.quiet{color:var(--muted)}.small{font-size:12px}.search{height:43px;width:100%;margin-top:12px;border-radius:11px;background:#20273c;border:1px solid #37415e;padding:0 13px;color:#fff;outline:0}.search:focus{border-color:var(--blue)}
+.tabs{display:flex;gap:7px;margin-top:13px}.chip{background:#222941;border:1px solid #34405d;border-radius:999px;padding:5px 12px;color:var(--muted);font-size:12px}.chip.active{background:#1b3856;color:#bcd3ff;border-color:#3d619d}
+.market-list{overflow:auto;min-height:0;scrollbar-color:#444e6b transparent;scrollbar-width:thin}.market-item{border:0;border-top:1px solid #272e43;background:transparent;color:var(--text);padding:9px 13px;width:100%;display:grid;grid-template-columns:29px minmax(0,1fr) 38px 55px 77px 19px;align-items:center;gap:8px;text-align:right;min-height:61px}
+.market-item:hover{background:#242c43}.market-item.selected{background:#2c3653;border-right:3px solid var(--blue)}.market-item.unavailable{opacity:.42;cursor:default}
+.market-icon{width:29px;height:29px;display:grid;place-items:center;border:1px solid #394565;border-radius:9px;background:#121b30;font-size:14px}.market-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;direction:ltr;text-align:right}
+.payout{color:var(--blue);font-variant-numeric:tabular-nums;font-weight:700;font-size:12px;text-align:center}.payout:empty::after{content:"—"}
+.spark{width:77px;height:29px}.fav{color:#677290;font-size:20px}.mini-dir{font-size:15px;text-align:center}.mini-dir.up{color:var(--green)}.mini-dir.down{color:var(--red)}
+.main-col{min-width:0;display:flex;flex-direction:column;gap:17px}
+.hero{padding:22px 25px 15px;overflow:hidden}.hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.market-title{font-size:29px;font-weight:850;margin:6px 0 3px;direction:ltr;text-align:right}.tag{display:inline-flex;gap:5px;align-items:center;background:#1f3444;border:1px solid #315368;color:#8dedd2;border-radius:8px;padding:6px 11px;font-size:12px}
+.primary{border:1px solid #3986dd;background:#284e86;color:#fff;font-weight:700;padding:10px 17px;border-radius:11px;box-shadow:0 3px 14px #2e69ae29}.primary:hover{background:#3265a8}.secondary{border:1px solid #45506d;background:#282f47;color:#e8edfc;padding:10px 14px;border-radius:11px}.secondary:hover{border-color:#7a8eb6}
+.hero-tools{display:flex;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+.chart-area{position:relative;margin-top:19px;background:#121827;border:1px solid #2d3650;border-radius:13px;overflow:hidden;padding:6px}
+.chart-area canvas{display:block;height:350px;width:100%}
+.chart-caption{padding:9px 9px 4px;display:flex;justify-content:space-between;color:var(--muted);font-size:12px;gap:10px}
+.overview{display:grid;grid-template-columns:minmax(290px,1fr) minmax(330px,1.17fr);gap:17px}
+.signal-card,.indicators-card,.report-card{padding:22px}
+.card-label{font-size:13px;color:var(--muted);font-weight:650}.signal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:7px}
+.arrow-circle{width:76px;height:76px;border-radius:22px;background:#303750;display:grid;place-items:center;font-size:50px;font-weight:900;color:#c8d2e8}
+.arrow-circle.up{background:#123d36;color:var(--green)}.arrow-circle.down{background:#47273a;color:var(--red)}
+#signalWord{font-size:34px;font-weight:900}.up{color:var(--green)}.down{color:var(--red)}.warn{color:var(--amber)}
+.info-grid{margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.info{padding:10px 13px;background:#20283c;border:1px solid #343e58;border-radius:10px}
+.info strong{display:block;font-size:16px;margin-top:3px}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:14px}
+.metric{min-width:0;background:#20283d;border:1px solid #303c59;border-radius:10px;padding:11px}
+.metric span{display:block;font-size:11px;color:var(--muted)}.metric b{font-size:15px;display:block;direction:ltr;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.report-card{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px}
+.report-body{min-width:0}.report-text{font-size:15px;line-height:1.9;white-space:pre-wrap;margin:12px 0;min-height:65px}
+.note{font-size:12px;color:var(--muted);margin-top:7px}.snapshot{border:1px solid #364361;border-radius:12px;background:#111827;padding:12px;min-width:0}
+.snapshot canvas{width:100%;height:190px;display:block}
+.badge-ai{font-size:12px;color:#bed4ff;background:#1e3151;border:1px solid #405c89;padding:5px 10px;border-radius:999px;display:inline-block}
+.spin{display:inline-block;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+#loginScreen{min-height:calc(100vh - 70px);display:grid;place-items:center;padding:20px}#loginScreen .login-card{width:min(100%,390px);padding:30px}#loginScreen input{height:50px;width:100%;border-radius:10px;background:#252e45;color:#fff;border:1px solid #465579;padding:12px}#loginScreen button{margin-top:12px;width:100%;height:48px}
+#loginError{color:var(--red);font-size:12px}
+.alert{background:#352732;border:1px solid #6b3f4d;color:#ffbbc7;padding:10px 14px;border-radius:10px;margin-top:12px}
+footer{padding:10px 3px 25px;color:#818baa;font-size:12px;text-align:center}
+[hidden]{display:none!important}
+@media(max-width:1120px){.shell{grid-template-columns:280px minmax(0,1fr)}.side{height:calc(100vh - 105px)}.market-item{grid-template-columns:25px minmax(0,1fr) 34px 55px 20px}.spark{display:none}.report-card{grid-template-columns:1fr}.snapshot{max-width:100%}}
+@media(max-width:770px){.shell{display:flex;flex-direction:column;padding:10px;gap:11px}.topbar{padding:0 14px;height:66px}.brand{font-size:16px}.statusbar .small{display:none}.side{height:310px;position:static}.market-item{grid-template-columns:28px minmax(0,1fr) 40px 76px 20px}.spark{display:block}.hero{padding:14px}.overview{grid-template-columns:1fr}.market-title{font-size:22px}.chart-area canvas{height:265px}.hero-top{flex-direction:column}.hero-tools{justify-content:flex-start}.metrics{grid-template-columns:repeat(3,1fr)}.report-card,.signal-card,.indicators-card{padding:15px}}
+</style>
+</head><body>
+<header class="topbar"><div class="brand">EO <b>INTELLIGENCE</b></div><div class="statusbar"><span id="statusLight" class="dot"></span><span id="status">جارٍ الفحص</span><span class="status-label small" id="connectionDetail"></span></div></header>
+<section id="loginScreen" hidden><div class="panel login-card"><h2 class="heading" style="margin-bottom:17px">لوحة تحليل الأسواق</h2><p class="quiet">كلمة المرور</p><input id="password" type="password" autocomplete="current-password" placeholder="••••••••" aria-label="كلمة المرور"><button id="signIn" class="primary">دخول</button><p id="loginError"></p></div></section>
+<div class="shell" id="dashboard" hidden>
+<aside class="panel side"><div class="side-head"><div class="flex"><h2 class="heading">الأسواق <span style="color:var(--blue)">●</span></h2><small class="quiet" id="marketCount">—</small></div><div class="small quiet" id="scanProgress">بانتظار البيانات</div><input class="search" id="marketSearch" placeholder="بحث عن السوق..." autocomplete="off"><div class="tabs"><button class="chip active" data-filter="all">الكل</button><button class="chip" data-filter="active">المتاحة</button><button class="chip" data-filter="up">صعود ↑</button><button class="chip" data-filter="down">هبوط ↓</button></div></div><div id="marketList" class="market-list"></div></aside>
+<div class="main-col">
+<section class="panel hero"><div class="hero-top"><div><div class="tag"><span class="dot ok"></span> متابعة الأسواق من التوكن</div><h1 id="assetTitle" class="market-title">اختر السوق</h1><div class="quiet" id="assetMeta">جلب أسعار حقيقية من مصدر Expert Option</div></div><div class="hero-tools"><button id="reloadMarket" class="secondary">↻ تحديث</button><button id="analyzeButton" class="primary">✦ تحليل الذكاء الاصطناعي</button></div></div><div id="connectionWarning" class="alert" hidden></div><div class="chart-area"><canvas id="priceChart" aria-label="رسم شموع السعر التاريخية"></canvas><div class="chart-caption"><span id="chartFrame">الإطار الزمني: تلقائي</span><span id="lastCandle">—</span></div></div></section>
+<div class="overview">
+<section class="panel signal-card"><div class="card-label">الإشارة من اتجاه السوق</div><div class="signal-row"><div><div id="signalWord">انتظار</div><div class="quiet" id="signalReason">بانتظار بيانات السوق</div></div><div id="arrow" class="arrow-circle">↔</div></div><div class="info-grid"><div class="info"><span class="small quiet">الوقت المختار</span><strong id="bestTime">تلقائي</strong></div><div class="info"><span class="small quiet">قوة المؤشرات*</span><strong id="strength">—</strong></div><div class="info"><span class="small quiet">حالة السوق</span><strong id="regime">—</strong></div><div class="info"><span class="small quiet">التذبذب</span><strong id="volatility">—</strong></div></div><div class="note">* قوة المؤشرات ليست نسبة ربح أو دقة متوقعة.</div></section>
+<section class="panel indicators-card"><div class="flex"><h2 class="heading">المؤشرات والترند</h2><small class="quiet" id="indicatorPeriod">—</small></div><div class="metrics" id="metrics"></div><div class="quiet small" style="margin-top:12px">EMA · MACD · RSI · ATR · تقلب السعر. تحليل بلا تنفيذ صفقات.</div></section>
+</div>
+<section class="panel report-card"><div class="report-body"><div class="flex"><h2 class="heading">تقرير الذكاء الاصطناعي</h2><span class="badge-ai" id="provider">Groq / Gemini / OpenCode</span></div><div class="report-text" id="aiText">سيختار النظام أفضل إطار من الأطر التي وصلت بياناتها عند طلب التحليل.</div><div class="quiet small" id="reportNote">لا تُرسل مفاتيح المنصة أو بيانات الحساب لمزودي AI.</div><div style="margin-top:14px"><button class="secondary" id="exportButton">↓ حفظ صورة التحليل PNG</button></div></div><div class="snapshot"><div class="flex"><b>لقطة التحليل</b><small class="quiet" id="snapshotTime">مباشر عند توفر البيانات</small></div><canvas id="snapshotCanvas" aria-label="صورة الرسم والتحليل"></canvas><div class="small quiet">صورة مولّدة من بيانات الشموع، وليست توقعاً بصرياً.</div></div></section>
+<footer>التحليل معلوماتي؛ لا ضمانات للاتجاه أو الأرباح. الأسواق غير المتاحة من الوسيط تُعرض بحالة «غير متاح» ولا تُختلق لها أسعار.</footer>
+</div></div>
+<script>
+const $=id=>document.getElementById(id);
+let assets=[],desired=[],selected=null,report=null,analysis={},lastStatus={},filter='all',loading=false,requestingAI=false,seenAI=new Set(),lastSelectionTime=0;
+const regimeArabic={trending:'ترند واضح',ranging:'تذبذب عرضي',quiet:'حركة ضعيفة',volatile:'تقلب قوي',unknown:'غير محدد'};
+const volArabic={high:'مرتفع',normal:'متوسط',low:'منخفض',unknown:'غير محدد'};
+const signalArabic={CALL:'صعود',PUT:'هبوط',WAIT:'انتظار'};
+const directionArrow={CALL:'↑',PUT:'↓',WAIT:'↔'};
+const normalized=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+async function api(url,opts={}){const r=await fetch(url,{cache:'no-store',...opts});if(r.status===401){$('loginScreen').hidden=false;$('dashboard').hidden=true;throw new Error('unauthorized')}if(!r.ok){let v={};try{v=await r.json()}catch(_){}throw new Error(typeof v.detail==='string'?v.detail:'request_failed')}return r.json()}
+function showLogin(){ $('loginScreen').hidden=false;$('dashboard').hidden=true }
+function showDashboard(){ $('loginScreen').hidden=true;$('dashboard').hidden=false }
+$('signIn').onclick=async()=>{try{const password=$('password').value;const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});if(!r.ok)throw Error('password');$('password').value='';$('loginError').textContent='';showDashboard();await refresh()}catch(e){$('loginError').textContent='تأكد من كلمة المرور'}};
+$('password').onkeydown=e=>{if(e.key==='Enter')$('signIn').click()};
+for(const b of document.querySelectorAll('[data-filter]')){b.onclick=()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.classList.toggle('active',x===b));listAssets()}}
+$('marketSearch').oninput=listAssets;
+function iconFor(name){const n=name.toLowerCase();return /\b(usd|eur|gbp|jpy|aud|cad|chf|sar)\b/.test(n)?'🌐':/(otc)/i.test(n)?'◉':/(index|etf|trust)/i.test(n)?'◆':/(oil|gas|corn|wheat|coffee|platinum|gold)/i.test(n)?'◈':'▣'}
+function drawSpark(c,v){let x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);if(!v||v.length<2)return;const lo=Math.min(...v),hi=Math.max(...v),y=value=>25-(value-lo)/(hi-lo||1)*21;x.lineWidth=2;x.strokeStyle=v[v.length-1]>=v[0]?'#1fd4a2':'#f06c83';x.beginPath();v.forEach((n,i)=>{let px=2+i/(v.length-1)*73;i?x.lineTo(px,y(n)):x.moveTo(px,y(n))});x.stroke()}
+function renderMarket(row){let b=document.createElement('button');b.className='market-item'+(row.id===selected?' selected':'')+(row.unavailable?' unavailable':'');b.disabled=!!row.unavailable;
+let ico=document.createElement('span');ico.className='market-icon';ico.textContent=iconFor(row.name);
+let name=document.createElement('span');name.className='market-name';name.textContent=row.name;
+let p=document.createElement('span');p.className='payout';p.textContent=row.unavailable?'—':row.profit>0?row.profit+'%':'—';
+let c=document.createElement('canvas');c.className='spark';c.width=77;c.height=29;drawSpark(c,row.spark);
+let dir=document.createElement('span');dir.className='mini-dir '+(row.signal==='CALL'?'up':row.signal==='PUT'?'down':'');dir.textContent=row.unavailable?'×':directionArrow[row.signal]||'·';
+let star=document.createElement('span');star.className='fav';star.textContent='☆';
+b.append(ico,name,p,c,dir,star);
+if(!row.unavailable)b.onclick=()=>selectAsset(row.id);
+return b}
+function listAssets(){
+ const q=normalized($('marketSearch').value);
+ let rows=assets.filter(a=>normalized(a.name).includes(q));
+ if(filter==='active')rows=rows.filter(a=>a.active);
+ if(filter==='up')rows=rows.filter(a=>a.signal==='CALL');
+ if(filter==='down')rows=rows.filter(a=>a.signal==='PUT');
+ let missing=[];
+ if(filter==='all'&&desired.length){
+   missing=desired.filter(n=>!assets.some(a=>normalized(a.name).includes(normalized(n))||normalized(n).includes(normalized(a.name)))&&normalized(n).includes(q)).map(n=>({name:n,unavailable:true}));
+ }
+ const root=$('marketList');root.replaceChildren();
+ for(const a of rows.concat(missing))root.append(renderMarket(a));
+ if(!rows.length&&!missing.length){let p=document.createElement('p');p.className='quiet';p.style.padding='20px';p.textContent='لا توجد أسواق مطابقة';root.append(p)}
+ $('marketCount').textContent=assets.length+' سوق';}
+async function selectAsset(id){
+ selected=id;report=null;analysis={};lastSelectionTime=Date.now();seenAI.delete(id);listAssets();render();
+ try{await api('/api/scan/'+id,{method:'POST'})}catch(e){}
+ await refreshAnalysis();
+}
+function num(x){return typeof x==='number'&&Number.isFinite(x)?x.toLocaleString('en-US',{maximumFractionDigits:6}):'—'}
+function setText(id,value){$(id).textContent=value}
+function drawChart(canvas,rows,signal,compact=false){
+ const d=window.devicePixelRatio||1,w=canvas.clientWidth||700,h=canvas.clientHeight||(compact?190:350),ctx=canvas.getContext('2d');
+ canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);ctx.fillStyle='#121827';ctx.fillRect(0,0,w,h);
+ ctx.strokeStyle='#28334b';ctx.lineWidth=1;
+ for(let i=1;i<6;i++){let y=h*i/6;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
+ const r=(rows||[]).slice(compact?-35:-95);if(!r.length){ctx.font='14px Tahoma';ctx.fillStyle='#8492b7';ctx.textAlign='center';ctx.fillText('بانتظار الشموع الحقيقية',w/2,h/2);return}
+ const low=Math.min(...r.map(v=>v.low)),high=Math.max(...r.map(v=>v.high)),size=high-low||Math.abs(high)*.01||1,pad=17,top=15,bottom=compact?20:43;
+ const y=n=>top+(high-n)/size*(h-top-bottom),step=(w-(compact?15:75))/r.length;
+ r.forEach((v,i)=>{const px=(i+.5)*step;ctx.fillStyle=ctx.strokeStyle=v.close>=v.open?'#1fd4a2':'#f06c83';ctx.beginPath();ctx.moveTo(px,y(v.high));ctx.lineTo(px,y(v.low));ctx.stroke();ctx.fillRect(px-step*.26,Math.min(y(v.open),y(v.close)),Math.max(1,step*.52),Math.max(1,Math.abs(y(v.open)-y(v.close))))});
+ if(!compact){ctx.fillStyle='#bac8e2';ctx.font='11px sans-serif';ctx.textAlign='left';for(let i=0;i<=4;i++)ctx.fillText(num(low+size*(4-i)/4),w-68,top+(h-top-bottom)*i/4);ctx.font='22px sans-serif';ctx.fillStyle=signal==='CALL'?'#1fd4a2':signal==='PUT'?'#f06c83':'#9fabc5';ctx.textAlign='center';ctx.fillText(directionArrow[signal]||'↔',w-32,h/2)}
+}
+function currentView(){return report?{...analysis,...report,candles:report.candles,indicators:report.indicators,signal:report.signal,direction:report.direction,timeframe:report.timeframe,regime:report.regime,strength:report.strength}:analysis}
+function render(){
+ const a=assets.find(x=>x.id===selected),x=currentView();
+ setText('assetTitle',a?.name||'اختر أحد الأسواق');setText('assetMeta',a?'العائد المعروض من المنصة: '+(a.profit||'—')+'%':'أسواق منصة Expert Option');
+ const tf=x.timeframe?x.timeframe/60+' '+(x.timeframe===60?'دقيقة':'دقائق'):'بانتظار البيانات';
+ setText('chartFrame','الإطار المختار تلقائياً: '+tf);setText('bestTime',tf);setText('indicatorPeriod',tf);
+ setText('signalWord',signalArabic[x.signal]||'انتظار');$('signalWord').className=x.signal==='CALL'?'up':x.signal==='PUT'?'down':'warn';
+ setText('arrow',directionArrow[x.signal]||'↔');$('arrow').className='arrow-circle '+(x.signal==='CALL'?'up':x.signal==='PUT'?'down':'');
+ setText('signalReason',x.reason||'جارٍ جمع بيانات حقيقية');
+ setText('strength',Number.isFinite(x.strength)?x.strength+'/100':'—');
+ setText('regime',regimeArabic[x.regime]||'—');setText('volatility',volArabic[x.volatility]||'—');
+ const metrics=$('metrics');metrics.replaceChildren();
+ for(const [k,v] of Object.entries(x.indicators||{})){let c=document.createElement('div');c.className='metric';let title=document.createElement('span');title.textContent=k;let val=document.createElement('b');val.textContent=num(v);c.append(title,val);metrics.append(c)}
+ if(!metrics.children.length){let p=document.createElement('p');p.className='quiet';p.textContent='بانتظار نتائج RSI / MACD / EMA';metrics.append(p)}
+ const isAi=!!report;
+ setText('provider',isAi?(report.provider||'AI')+' • '+(report.model||''):'Groq / Gemini / OpenCode');
+ setText('aiText',isAi?[report.choice_summary,report.explanation].filter(Boolean).join('\n\n')||'—':(requestingAI?'جاري مراجعة المؤشرات...':'سيختار التحليل أفضل إطار زمني حسب بيانات السوق المتاحة.'));
+ setText('reportNote',isAi?'اتجاه المؤشرات: '+(signalArabic[report.signal]||'انتظار')+' — هذه ليست نسبة نجاح':'لا يتم إرسال التوكن أو بيانات الحساب لمزودي الذكاء الاصطناعي.');
+ setText('lastCandle',x.candles?.length?'آخر شمعة: '+new Date(x.candles.at(-1).time*1000).toLocaleString('ar-KW'):'—');
+ $('exportButton').disabled=!(x.candles?.length>0);
+ drawChart($('priceChart'),x.candles,x.signal);
+ drawChart($('snapshotCanvas'),x.candles,x.signal,true);
+ setText('snapshotTime',tf);
+}
+async function refreshAnalysis(){
+ const id=selected;if(id===null)return;
+ try{const x=await api('/api/analysis/'+id);if(id!==selected)return;analysis=x;render();
+  const n=(x.frames||[]).filter(v=>v.signal!=='WAIT'||v.strength>0).length;
+  if(n>=2 && lastStatus.ai_enabled && !seenAI.has(id) && !requestingAI){
+   seenAI.add(id);requestAI();
+  }
+ }catch(e){}
+}
+async function requestAI(){
+ const id=selected;if(id===null||requestingAI)return;
+ requestingAI=true;setText('aiText','جارٍ اختيار الوقت المناسب وتحليل الترند والتذبذب...');
+ $('analyzeButton').disabled=true;
+ try{const x=await api('/api/ai/'+id,{method:'POST'});if(selected===id){report=x;render()}}
+ catch(e){if(selected===id){report=null;setText('aiText','تعذر استلام تحليل AI: '+(e.message==='unauthorized'?'سجّل الدخول':e.message));setText('provider','AI غير متاح')}}
+ finally{requestingAI=false;$('analyzeButton').disabled=false}
+}
+$('analyzeButton').onclick=requestAI;
+$('reloadMarket').onclick=async()=>{if(selected===null)return;try{await api('/api/scan/'+selected,{method:'POST'});setText('signalReason','تم وضع السوق في طابور التحديث')}catch(e){}};
+function exportImage(){const x=currentView();if(!(x.candles||[]).length)return;const a=assets.find(a=>a.id===selected);
+ const c=document.createElement('canvas');c.width=1300;c.height=910;const ctx=c.getContext('2d');ctx.fillStyle='#0d1221';ctx.fillRect(0,0,c.width,c.height);
+ ctx.direction='rtl';ctx.textAlign='right';ctx.fillStyle='#fff';ctx.font='bold 40px Tahoma';ctx.fillText(a?.name||'EO Analysis',1240,70);
+ ctx.fillStyle='#8d9bb8';ctx.font='24px Tahoma';ctx.fillText('الإطار التلقائي: '+(x.timeframe||60)/60+' دقيقة',1240,116);
+ const previous=$('priceChart');ctx.drawImage(previous,30,155,1240,480);
+ ctx.font='bold 43px Tahoma';ctx.fillStyle=x.signal==='CALL'?'#1fd4a2':x.signal==='PUT'?'#f06c83':'#f5c973';ctx.fillText((directionArrow[x.signal]||'↔')+' '+(signalArabic[x.signal]||'انتظار'),1235,711);
+ ctx.fillStyle='#f3f6ff';ctx.font='22px Tahoma';const txt=(report?.explanation||x.reason||'')+' '+(report?.choice_summary||'');
+ const words=txt.split(/\s+/);let line='',y=765;
+ for(const word of words){if(ctx.measureText(line+' '+word).width>1170){ctx.fillText(line,1235,y);line=word;y+=36;if(y>854)break}else line+=' '+word}
+ if(y<855)ctx.fillText(line,1235,y);
+ ctx.fillStyle='#8d9bb8';ctx.font='19px Tahoma';ctx.fillText('EO / MARKET INTELLIGENCE • تحليل معلوماتي لا يضمن نتيجة',1235,888);
+ c.toBlob(blob=>{if(!blob)return;const u=URL.createObjectURL(blob),link=document.createElement('a');link.href=u;link.download='EO-'+(selected||'market')+'-'+Date.now()+'.png';link.click();setTimeout(()=>URL.revokeObjectURL(u),1500)},'image/png')
+}
+$('exportButton').onclick=exportImage;window.onresize=()=>render();
+async function refresh(){
+ if(loading)return;loading=true;
+ try{
+  const s=await api('/api/status');lastStatus=s;showDashboard();
+  let connected=s.status==='connected';
+  setText('status',connected?'متصل بالمنصة':s.status==='connecting'||s.status==='authenticating'||s.status==='loading_assets'?'جاري الاتصال':'تعذر جلب بيانات الأسواق');
+  $('statusLight').className='dot '+(connected?'ok':s.status==='connection_failed'?'bad':'');
+  setText('connectionDetail',connected?'قراءة فقط • من حسابك':'الحالة: '+s.status);
+  setText('scanProgress',s.scanned+' / '+s.total+' تم تحليلها');
+  const warning=$('connectionWarning');
+  warning.hidden=connected;
+  warning.textContent=connected?'':s.status==='missing_token'?'لم يتم العثور على توكن صالح في إعدادات الخادم':s.status==='configuration_required'?'الاتصال غير مفعّل في إعدادات الخادم':s.status==='connection_failed'?'تعذر الاتصال بمصدر Expert Option ('+(s.error_code||'خطأ اتصال')+'). لا توجد أسعار افتراضية.':'جارٍ محاولة الاتصال بالمنصة. قد يتطلب الأمر تحديثاً.';
+  assets=await api('/api/assets');
+  if(!desired.length){try{desired=(await api('/api/desired')).requested_market_names||[]}catch(e){}}
+  if(selected===null&&assets.length){selected=(assets.find(a=>a.active)||assets[0]).id;lastSelectionTime=Date.now();api('/api/scan/'+selected,{method:'POST'}).catch(()=>{})}
+  listAssets();await refreshAnalysis();if(selected===null)render();
+ }catch(e){if(e.message==='unauthorized')showLogin();else{setText('status','فشل الاتصال بالموقع');$('statusLight').className='dot bad'}}
+ finally{loading=false}
+}
+showLogin();refresh();setInterval(refresh,12000);
+</script></body></html>

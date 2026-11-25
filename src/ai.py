@@ -16,7 +16,7 @@ PROVIDERS = {
 def configured_providers():
     return {p: bool(os.getenv(fields[0], "").strip()) for p, fields in PROVIDERS.items()}
 
-def _prompt(asset_id, candles, technical):
+def _prompt(asset_id, candles, technical, timeframe=60):
     safe = []
     for c in candles[-60:]:
         v = {k: round(float(c[k]), 8) for k in ("open", "high", "low", "close")}
@@ -27,11 +27,11 @@ def _prompt(asset_id, candles, technical):
     indicators = {k: round(float(v), 6) for k, v in technical.get('indicators', {}).items()}
     return ("اشرح المؤشرات بالعربية في ثلاث جمل قصيرة، مع التحذير من المخاطر. "
             "لا تعطِ أوامر تداول أو ضمان نجاح، ولا تغيّر الإشارة الفنية.\n"
-            + json.dumps({'asset_id': int(asset_id), 'timeframe_seconds': 60,
+            + json.dumps({'asset_id': int(asset_id), 'timeframe_seconds': timeframe,
                           'candles': safe, 'signal': technical['signal'],
                           'indicators': indicators}, ensure_ascii=False))
 
-async def explain(asset_id, candles, technical, selected='auto', client=None, prompt_override=None):
+async def explain(asset_id, candles, technical, selected='auto', client=None, prompt_override=None, timeframe=60):
     if os.getenv('AI_ANALYSIS_ENABLED', '0') != '1':
         raise AIUnavailable('AI disabled')
     if selected not in ('auto', *PROVIDERS):
@@ -40,7 +40,7 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
     options = [p for p in PROVIDERS if configured[p]] if selected == 'auto' else [selected]
     if not any(configured.get(p) for p in options):
         raise AIUnavailable('No API key available')
-    prompt = prompt_override or _prompt(asset_id, candles, technical)
+    prompt = prompt_override or _prompt(asset_id, candles, technical, timeframe=timeframe)
     async def call(c):
         for name in options:
             if not configured[name]:
@@ -84,7 +84,8 @@ async def choose_frame(asset, options):
     valid = [x for x in options if x['indicators']]
     if not valid:
         return None, None
-    fallback = max(valid, key=lambda x: x['score'] or 0)
+    from src.signals import choose_best
+    fallback = choose_best(valid)
     prompt = 'Choose the timeframe with clearest technical evidence. Return JSON only: {"timeframe":60,"summary":"Arabic explanation"}. Do not predict guaranteed returns. Options: ' + json.dumps(valid, ensure_ascii=False)
     try:
         response = await explain(asset, [], fallback, prompt_override=prompt)

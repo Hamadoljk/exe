@@ -79,6 +79,8 @@ async def update_one(asset_id,frame):
                 "ai":ai_cache.get(asset_id,{}).get("report")}
             scan_errors.pop(asset_id,None)
             scan_state["last_scan"]=time.time()
+            if len(results) in (1, 5, 10, 20, 40, 60, 80, 100, 120):
+                log.info("EO scan progress: completed_assets=%d total_active=%d tf=%d last_candle_count=%d",len(results),sum(a["active"] for a in market.assets),frame,len(rows))
 
 async def maintain():
     while True:
@@ -228,7 +230,7 @@ async def ai_review(asset_id:int):
     frame=chosen["timeframe"]
     rows=candidates[frame]["candles"]
     try:
-        report=await explain(asset_id,rows,chosen)
+        report=await explain(asset_id,rows,chosen,timeframe=frame)
     except AIUnavailable:
         raise HTTPException(503,"AI provider could not respond")
     response={"timeframe":frame,"signal":chosen["signal"],"direction":chosen["direction"],

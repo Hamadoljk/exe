@@ -10,7 +10,7 @@ class AIUnavailable(Exception):
 PROVIDERS = {
     "groq": ("GROQ_API_KEY", "GROQ_MODEL", "llama-3.3-70b-versatile"),
     "gemini": ("GEMINI_API_KEY", "GEMINI_MODEL", "gemini-2.5-flash"),
-    "opencode": ("OPENCODE_API_KEY", "OPENCODE_MODEL", "deepseek-v4-flash-free"),
+    "opencode": ("OPENCODE_API_KEY", "OPENCODE_MODEL", "mimo-v2.5-free"),
 }
 
 def configured_providers():

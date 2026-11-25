@@ -1,3 +1,4 @@
+ExpertOptionsToolsV2 @ https://github.com/A11ksa/Expert-Option-API/archive/fd1dfd59c1e0fc69b2c2b53c3fa6d5abea2ca8a8.zip
 fastapi==0.128.2
 uvicorn==0.48.0
 websockets==16.0

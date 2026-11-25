@@ -51,10 +51,18 @@ class Market:
         self.last_connected=0
         self.cache={}
         self.last_exception_type=None
+        self.watched_asset=None
+        self.subscribed_asset=None
+        self.live_cache={}
+        self.live_received_at={}
+        self.live_subscription_error=None
 
     async def close(self):
         client=self.client
         self.client=None
+        self.subscribed_asset=None
+        self.live_cache.clear()
+        self.live_received_at.clear()
         if client:
             try:
                 await asyncio.wait_for(client.disconnect(),5)
@@ -160,7 +168,8 @@ class Market:
                 raise ValueError("Unknown or closed asset")
             key=(asset_id,timeframe)
             cached=self.cache.get(key)
-            if cached and time.monotonic()-cached[0]<50:
+            ttl=7 if asset_id==self.watched_asset and timeframe==60 else 50
+            if cached and time.monotonic()-cached[0]<ttl:
                 return cached[1]
             # Direct history request avoids upstream's fixed 5-second polling
             # per timeframe. A unique future prevents stale response races.
@@ -198,3 +207,107 @@ class Market:
             rows=sorted({r["time"]:r for r in rows}.values(),key=lambda r:r["time"])[-120:]
             self.cache[key]=(time.monotonic(),rows)
             return rows
+
+
+    async def watch_asset(self, asset_id: int):
+        """Subscribe to selected asset only. Never subscribe to trade actions."""
+        asset_id = int(asset_id)
+        self.watched_asset=asset_id
+        async with self.lock:
+            if (not self.client or not self.client.client.connected
+                    or asset_id not in {a["id"] for a in self.assets if a["active"]}):
+                return False
+            if self.subscribed_asset==asset_id:
+                return True
+            ws=self.client.client
+            old=self.subscribed_asset
+            if old is not None and old!=asset_id:
+                try:
+                    await ws.send(json.dumps({"action":"unsubscribeCandles",
+                                             "message":{"assets":[old]},
+                                             "ns":str(uuid4()),"token":self.client.token}))
+                except Exception:
+                    pass
+            try:
+                await ws.send(json.dumps({"action":"subscribeCandles",
+                                         "message":{"assets":[{"id":asset_id,"timeframes":[60,300,900]}]},
+                                         "ns":str(uuid4()),"token":self.client.token}))
+                self.subscribed_asset=asset_id
+                self.live_subscription_error=None
+                return True
+            except Exception as exc:
+                self.live_subscription_error=type(exc).__name__
+                self.subscribed_asset=None
+                return False
+
+    def ingest_live_messages(self):
+        """Drain streamed EO candles, validating OHLC and timestamps.
+        Runs without a network call. A packet arrival, not a timer, determines
+        when prices change. Does not invent ticks.
+        """
+        if not self.client or not self.client.client.connected:
+            return 0
+        ws=self.client.client
+        count=0
+        for _ in range(min(len(ws.candle_queue),250)):
+            packet=ws.candle_queue.popleft()
+            if not isinstance(packet,dict):
+                continue
+            message=packet.get("message") or {}
+            try:
+                asset_id=int(message.get("assetId",message.get("assetid",0)))
+                tf=int(message.get("tf",message.get("timeframe",60)))
+            except (ValueError,TypeError):
+                continue
+            if tf not in (60,300,900):
+                continue
+            if asset_id!=self.watched_asset:
+                continue
+            raw=message.get("candles",[])
+            if not isinstance(raw,list):
+                continue
+            for item in raw[-15:]:
+                try:
+                    if isinstance(item,dict):
+                        stamp=item.get("t",item.get("time"))
+                        values=item.get("v")
+                        if values is None:
+                            values=[item[k] for k in ("open","high","low","close")]
+                    elif isinstance(item,(list,tuple)) and len(item)>=2:
+                        stamp=item[0]
+                        values=item[1]
+                    else:
+                        continue
+                    if not isinstance(values,(list,tuple)) or len(values)<4:
+                        continue
+                    t=float(stamp)
+                    if t>1e11:t/=1000
+                    if abs(t-time.time())>tf*15:
+                        continue
+                    o,h,l,c=[float(v) for v in values[:4]]
+                    if not all(math.isfinite(v) for v in (o,h,l,c)):
+                        continue
+                    if l>min(o,c) or h<max(o,c):
+                        continue
+                    row={"time":int(t//tf)*tf,"open":o,"high":h,"low":l,"close":c}
+                    k=(asset_id,tf)
+                    previous=self.live_cache.get(k)
+                    if previous and previous["time"]==row["time"]:
+                        row["open"]=previous["open"]
+                        row["high"]=max(previous["high"],h)
+                        row["low"]=min(previous["low"],l)
+                    self.live_cache[k]=row
+                    self.live_received_at[k]=time.time()
+                    count+=1
+                except (ValueError,TypeError,KeyError):
+                    continue
+        return count
+
+    def live_snapshot(self, asset_id:int, timeframe:int):
+        key=(int(asset_id),int(timeframe))
+        row=self.live_cache.get(key)
+        received=self.live_received_at.get(key)
+        fresh=bool(row and received and time.time()-received<16)
+        return {"fresh":fresh,"candle":dict(row) if fresh else None,
+                "received_at":received if fresh else None,
+                "source":"websocket" if fresh else "waiting"}

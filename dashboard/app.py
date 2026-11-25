@@ -120,6 +120,7 @@ async def scanner():
                         # Avoid including remote response/token in logs.
                         log.warning("EO candle request failed: asset=%s tf=%s type=%s",a,tf,type(exc).__name__)
                 await asyncio.sleep(.25)
+            log.info("EO timeframe pass complete: frame=%d observed_assets=%d active_assets=%d",frame,sum(frame in frame_cache.get(x,{}) for x in snapshot),len(snapshot))
         await asyncio.sleep(12)
 
 @asynccontextmanager

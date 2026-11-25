@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EO | Market Intelligence</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1018;--card:#121d2a;--stroke:#273749;--muted:#9eafc1;--green:#43dfa9;--red:#ff7186}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#eaf0f7;font:15px system-ui,Tahoma,sans-serif}
+header{padding:20px 4%;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--stroke);gap:14px}
+.brand{color:var(--green);letter-spacing:2px}main{max-width:1500px;margin:auto;display:grid;grid-template-columns:265px 1fr;gap:20px;padding:24px}
+.panel{background:var(--card);border:1px solid var(--stroke);border-radius:16px;padding:20px}
+h2,h3{margin-top:0}.muted,small{color:var(--muted)}
+button,input,select{font:inherit;color:inherit;background:#182738;border:1px solid #36485c;border-radius:10px;padding:11px;width:100%}
+button{cursor:pointer;text-align:right;margin:4px 0}button:hover{border-color:var(--green)}button:disabled{opacity:.5}
+#assets{max-height:65vh;overflow:auto}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;margin-top:16px}
+.metric{background:#1b2a3a;border:1px solid #2e4054;padding:12px;border-radius:10px}
+canvas{display:block;width:100%;height:360px}#signal{font-size:36px;font-weight:700;margin:8px 0}
+.call{color:var(--green)}.put{color:var(--red)}.ai{margin-top:18px}
+#aiText{white-space:pre-wrap;line-height:1.8;margin-top:12px;min-height:60px}
+footer{margin-top:16px;font-size:13px;color:var(--muted)}
+@media(max-width:780px){main{grid-template-columns:1fr;padding:12px}#assets{max-height:195px}canvas{height:245px}}
+</style>
+</head>
+<body>
+<header><strong class="brand" dir="ltr">EO / MARKET INTELLIGENCE</strong><span id="status">جارٍ التحقق</span></header>
+<main>
+<aside class="panel"><h3>الأصول المتاحة</h3><input id="search" aria-label="البحث عن أصل" placeholder="ابحث عن أصل"><div id="assets"></div></aside>
+<section>
+<div class="panel"><small>تحليل فني • إطار زمني 60 ثانية</small><h2 id="name">اختر أصلاً</h2>
+<div id="price" class="muted">—</div><canvas id="chart" aria-label="رسم الشموع"></canvas><small>آخر شمعة: <span id="updated">—</span></small></div>
+<div class="metrics">
+<div class="panel"><small>الإشارة الفنية</small><div id="signal">WAIT</div><div id="reason" class="muted">لا توجد بيانات</div></div>
+<div class="panel"><h3>المؤشرات</h3><div id="indicators" class="metrics"></div></div>
+</div>
+<div class="panel ai"><h3>مراجعة الذكاء الاصطناعي</h3>
+<p class="muted">شرح نصي عند الطلب • لا يغير الإشارة الفنية ولا ينفذ صفقات</p>
+<select id="aiProvider" aria-label="مزود الذكاء الاصطناعي">
+<option value="auto">تلقائي (Groq ثم Gemini ثم OpenCode)</option><option value="groq">Groq</option>
+<option value="gemini">Gemini</option><option value="opencode">OpenCode Zen</option></select>
+<button type="button" id="aiButton">حلّل الأصل المختار</button>
+<div class="muted" id="aiText">يلزم إعداد API Key وتفعيل AI_ANALYSIS_ENABLED.</div></div>
+<footer>المؤشرات غير مختبرة تاريخياً. لا توجد ضمانات للربح. لا تُرسل بيانات الحساب أو التوكن لمزودي الذكاء الاصطناعي.</footer>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+let assets=[],selected=null,rows=[],busy=false;
+async function api(path){let r=await fetch(path,{cache:'no-store'});if(!r.ok)throw Error('Unavailable');return r.json()}
+function list(){
+ $('assets').replaceChildren();
+ const q=$('search').value.toLowerCase();
+ for(const a of assets.filter(a=>a.active&&a.name.toLowerCase().includes(q))){
+  let b=document.createElement('button');b.textContent=a.name;
+  b.onclick=()=>{selected=a.id;$('name').textContent=a.name;$('aiText').textContent='اضغط الزر لطلب مراجعة AI';clear();refresh()};
+  $('assets').append(b)
+ }
+}
+$('search').oninput=list;
+function clear(){rows=[];draw();$('price').textContent='—';$('signal').textContent='WAIT';$('signal').className='';$('indicators').replaceChildren();$('reason').textContent='بانتظار بيانات حديثة';$('updated').textContent='—'}
+function draw(){
+ const c=$('chart'),w=c.clientWidth,h=c.clientHeight,d=window.devicePixelRatio||1;
+ c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.scale(d,d);
+ x.strokeStyle='#2a3b4d';
+ for(let i=0;i<5;i++){const y=20+i*(h-40)/4;x.beginPath();x.moveTo(0,y);x.lineTo(w,y);x.stroke()}
+ if(!rows.length)return;
+ const a=rows.slice(-90),lo=Math.min(...a.map(r=>r.low)),hi=Math.max(...a.map(r=>r.high));
+ const y=v=>20+(hi-v)/(hi-lo||1)*(h-40),step=w/a.length;
+ a.forEach((r,i)=>{let p=(i+.5)*step;x.strokeStyle=x.fillStyle=r.close>=r.open?'#43dfa9':'#ff7186';
+ x.beginPath();x.moveTo(p,y(r.high));x.lineTo(p,y(r.low));x.stroke();
+ x.fillRect(p-step*.3,Math.min(y(r.open),y(r.close)),Math.max(1,step*.6),Math.max(1,Math.abs(y(r.open)-y(r.close))))});
+}
+window.addEventListener('resize',draw);
+async function refresh(){
+ if(busy)return;busy=true;const id=selected;
+ try{
+  const s=await api('/api/status');
+  $('status').textContent=({connected:'متصل',offline:'غير متصل',configuration_required:'الإعداد مطلوب',connection_failed:'تعذر الاتصال'})[s.status]||s.status;
+  assets=await api('/api/assets');list();
+  if(id!==null){
+   const a=await api('/api/analysis/'+id);
+   if(id!==selected)return;
+   rows=a.candles;draw();$('signal').textContent=a.signal;
+   $('signal').className=a.signal.toLowerCase();$('reason').textContent=a.reason;
+   $('price').textContent=rows.length?String(rows.at(-1).close):'—';
+   $('updated').textContent=rows.length?new Date(rows.at(-1).time*1000).toLocaleString('ar-KW'):'—';
+   $('indicators').replaceChildren();
+   for(const [k,v] of Object.entries(a.indicators)){
+    let div=document.createElement('div');div.className='metric';div.textContent=k+': '+Number(v).toPrecision(6);$('indicators').append(div)
+   }
+  }
+ }catch(e){$('status').textContent='البيانات غير متاحة';clear()}
+ finally{busy=false;if(id!==selected)refresh()}
+}
+$('aiButton').onclick=async()=>{
+ if(selected===null){$('aiText').textContent='اختر أصلاً أولاً';return}
+ const id=selected,b=$('aiButton');b.disabled=true;$('aiText').textContent='جارٍ المراجعة...';
+ try{
+  const r=await fetch('/api/ai/analysis/'+id+'?provider='+encodeURIComponent($('aiProvider').value),{method:'POST',cache:'no-store'});
+  const v=await r.json();if(!r.ok)throw Error(v.detail||'AI unavailable');
+  if(selected===id)$('aiText').textContent=v.explanation+'\n\nالمزود: '+v.provider+' • الإشارة الفنية: '+v.technical_signal;
+ }catch(e){$('aiText').textContent=e.message}finally{b.disabled=false}
+};
+refresh();setInterval(refresh,30000);
+</script></body></html>

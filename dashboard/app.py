@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from src.ai import AIUnavailable, choose_frame, configured_providers, explain
 from src.market import Market, PREFERRED
-from src.signals import analyze, choose_best, stability_metric
+from src.signals import analyze, choose_best, stability_metric, evaluate_historical_signals
 
 market=Market()
 log=logging.getLogger("uvicorn.error")
@@ -50,6 +50,14 @@ def public_result(asset_id):
     # false live claim when the market feed is down or candles expire.
     age=time.time()-value["at"]
     result=dict(value)
+    # This research heuristic was not validated against executed trade outcomes.
+    result["research_signal"]=result.get("signal","WAIT")
+    result["signal"]="WAIT"
+    result["direction"]="flat"
+    result["reason"]="الإشارات موقوفة: لم يثبت نجاحها باختبار تاريخي كافٍ."
+    if result.get("next_candle"):
+        result["next_candle"]=dict(result["next_candle"],direction="flat",scenario="unvalidated")
+    result["validated"]=False
     result["stale"]=age>max(240,value.get("timeframe",60)*3)
     if result["stale"]:
         result["signal"]="WAIT"
@@ -237,6 +245,20 @@ def analysis(asset_id:int):
         raise HTTPException(404,"Asset not listed by broker")
     return public_result(asset_id)
 
+@app.get("/api/validation/{asset_id}",dependencies=[Depends(auth)])
+def validation(asset_id:int):
+    a=known(asset_id)
+    if not a:
+        raise HTTPException(404,"Asset not listed by broker")
+    cached=frame_cache.get(asset_id,{})
+    return {
+        "asset":a["name"],"status":"UNVALIDATED",
+        "frames":[evaluate_historical_signals(item["candles"],tf,a["profit"])
+                  for tf,item in sorted(cached.items())],
+        "summary":"Signals remain disabled until a forward-tested strategy is independently validated against real settlement and current payout."
+    }
+
+
 @app.post("/api/scan/{asset_id}",dependencies=[Depends(auth)])
 async def enqueue(asset_id:int):
     if not known(asset_id):
@@ -288,6 +310,10 @@ def live(asset_id:int):
             candles.append(r)
     candles=candles[-120:]
     provisional=analyze(candles,timeframe=tf,include_forming=True) if candles else None
+    if provisional:
+        provisional=dict(provisional,signal="WAIT",direction="flat",validated=False,
+                         reason="إشارات التداول موقوفة لحين التحقق من النتائج.")
+        provisional["next_candle"]=dict(provisional.get("next_candle") or {},direction="flat",scenario="unvalidated")
     return {"asset_id":asset_id,"timeframe":tf,"candles":candles,
             "last_stream_at":streamed["received_at"],"stream_fresh":streamed["fresh"],
             "source":streamed["source"] if streamed["fresh"] else "history_refresh",
@@ -363,12 +389,14 @@ async def ai_review(asset_id:int, lang:str='ar'):
         report=await explain(asset_id,rows,chosen,timeframe=frame,lang=lang)
     except AIUnavailable:
         raise HTTPException(503,"AI provider could not respond")
-    response={"timeframe":frame,"signal":chosen["signal"],"direction":chosen["direction"],
+    response={"timeframe":frame,"signal":"WAIT","direction":"flat",
               "regime":chosen["regime"],"strength":chosen["strength"],
               "reason":chosen["reason"],"explanation":report.get("explanation",""),
               "provider":report.get("provider"),"model":report.get("model"),
               "choice_summary":(choice_note or {}).get("summary",""),
               "candles":rows,"indicators":chosen["indicators"],"at":time.time()}
-    response["next_candle"]=chosen.get("next_candle")
+    response["next_candle"]=dict(chosen.get("next_candle") or {},direction="flat",scenario="unvalidated")
+    response["validated"]=False
+    response["research_signal"]=chosen["signal"]
     ai_cache[cache_key]={"at":time.time(),"report":response}
     return response

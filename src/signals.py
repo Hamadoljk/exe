@@ -169,3 +169,69 @@ def stability_metric(technical):
     if not all(isinstance(x,(int,float)) and math.isfinite(x) and x>=0 for x in (atr,vol)):
         return None
     return round(0.65*float(atr)+0.35*float(vol),6)
+
+
+def evaluate_historical_signals(candles, timeframe=60, payout_percent=None):
+    """Walk-forward, single-candle-close directional check.
+
+    Historical close-to-close is only a proxy: broker settlement rules,
+    latency, spreads, entry time and real account payouts can differ.
+    The entire future candle is excluded from each model input.
+    """
+    ordered=sorted(
+        [r for r in candles if isinstance(r,dict) and all(k in r for k in ("time","open","high","low","close"))],
+        key=lambda r:r["time"]
+    )
+    now=time.time()
+    ordered=[r for r in ordered if r["time"]+timeframe<=now]
+    # Skip nonconsecutive candles; model predictions are strictly for the next
+    # candle at the same timeframe, not the next available record hours later.
+    observed=0
+    wins=0
+    losses=0
+    ties=0
+    for i in range(60,len(ordered)-1):
+        previous=ordered[:i+1]
+        next_bar=ordered[i+1]
+        if next_bar["time"]-ordered[i]["time"]!=timeframe:
+            continue
+        # Evaluate as of that point in time, never with knowledge of next bar.
+        as_of=ordered[i]["time"]+timeframe+0.001
+        result=analyze(previous,now=as_of,timeframe=timeframe)
+        direction=result["signal"]
+        if direction not in ("CALL","PUT"):
+            continue
+        observed+=1
+        start=float(ordered[i]["close"])
+        finish=float(next_bar["close"])
+        if finish==start:
+            ties+=1
+        elif (finish>start and direction=="CALL") or (finish<start and direction=="PUT"):
+            wins+=1
+        else:
+            losses+=1
+    rate=(wins/observed) if observed else None
+    try:
+        payout=float(payout_percent)
+    except (TypeError,ValueError):
+        payout=0
+    threshold=100/(100+payout) if payout>0 else None
+    # Wilson lower bound illustrates sampling uncertainty. Never call it a
+    # guaranteed profit rate, nor use it to enable signals automatically.
+    lower=None
+    if observed:
+        z=1.96
+        p=wins/observed
+        den=1+z*z/observed
+        lower=(p+z*z/(2*observed)-z*math.sqrt((p*(1-p)+z*z/(4*observed))/observed))/den
+    return {
+        "timeframe":timeframe,
+        "signal_count":observed,"wins":wins,"losses":losses,"ties":ties,
+        "observed_win_fraction":round(rate,4) if rate is not None else None,
+        "wilson_95_lower_bound":round(lower,4) if lower is not None else None,
+        "payout_percent":payout if payout>0 else None,
+        "break_even_win_fraction":round(threshold,4) if threshold is not None else None,
+        "enough_evidence":observed>=100,
+        "tradable":False,
+        "note":"Historical next-close comparison only. Not a verified trade simulator, not an approved trading strategy."
+    }

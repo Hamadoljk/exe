@@ -23,7 +23,10 @@ class Market:
 
     async def connect(self):
         token = os.getenv('EXPERT_OPTION_TOKEN')
-        if not token or os.getenv('EO_AUTHORIZED') != '1':
+        if not token or not token.strip():
+            self.status = 'missing_token'
+            raise RuntimeError('Missing token')
+        if os.getenv('EO_AUTHORIZED') != '1':
             self.status = 'configuration_required'
             raise RuntimeError('Configuration required')
         if self.client and getattr(self.client.client, 'connected', False) and self.assets:
@@ -73,8 +76,10 @@ class Market:
                 await self.connect()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                if self.status != 'configuration_required':
+            except Exception as e:
+                import logging
+                logging.getLogger('uvicorn.error').warning('EO connection stage=%s error_type=%s', self.status, type(e).__name__)
+                if self.status not in ('configuration_required','missing_token'):
                     self.status = 'connection_failed'
                 await self.close()
 

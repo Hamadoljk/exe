@@ -1,12 +1,12 @@
 import time
 import pandas as pd
 
-def analyze(rows, now=None):
+def analyze(rows, now=None, timeframe=60):
     now = time.time() if now is None else now
-    rows = [r for r in rows if r['time'] + 60 <= now]
+    rows = [r for r in rows if r['time'] + timeframe <= now]
     out = {'signal': 'WAIT', 'score': None,
            'reason': 'بيانات غير كافية أو قديمة', 'indicators': {}}
-    if len(rows) < 60 or now - rows[-1]['time'] > 180:
+    if len(rows) < 60 or now - rows[-1]['time'] > timeframe*3:
         return out
     s = pd.Series([r['close'] for r in rows], dtype=float)
     e9 = s.ewm(span=9, adjust=False).mean()

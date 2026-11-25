@@ -31,7 +31,7 @@ def _prompt(asset_id, candles, technical):
                           'candles': safe, 'signal': technical['signal'],
                           'indicators': indicators}, ensure_ascii=False))
 
-async def explain(asset_id, candles, technical, selected='auto', client=None):
+async def explain(asset_id, candles, technical, selected='auto', client=None, prompt_override=None):
     if os.getenv('AI_ANALYSIS_ENABLED', '0') != '1':
         raise AIUnavailable('AI disabled')
     if selected not in ('auto', *PROVIDERS):
@@ -40,7 +40,7 @@ async def explain(asset_id, candles, technical, selected='auto', client=None):
     options = [p for p in PROVIDERS if configured[p]] if selected == 'auto' else [selected]
     if not any(configured.get(p) for p in options):
         raise AIUnavailable('No API key available')
-    prompt = _prompt(asset_id, candles, technical)
+    prompt = prompt_override or _prompt(asset_id, candles, technical)
     async def call(c):
         for name in options:
             if not configured[name]:
@@ -79,3 +79,18 @@ async def explain(asset_id, candles, technical, selected='auto', client=None):
         return await call(client)
     async with httpx.AsyncClient(timeout=18, follow_redirects=False) as c:
         return await call(c)
+
+async def choose_frame(asset, options):
+    valid = [x for x in options if x['indicators']]
+    if not valid:
+        return None, None
+    fallback = max(valid, key=lambda x: x['score'] or 0)
+    prompt = 'Choose the timeframe with clearest technical evidence. Return JSON only: {"timeframe":60,"summary":"Arabic explanation"}. Do not predict guaranteed returns. Options: ' + json.dumps(valid, ensure_ascii=False)
+    try:
+        response = await explain(asset, [], fallback, prompt_override=prompt)
+        raw = response['explanation']
+        result = json.loads(raw[raw.index('{'):raw.rindex('}')+1])
+        chosen = next(x for x in valid if x['timeframe'] == result['timeframe'])
+        return chosen, {'provider':response['provider'],'summary':str(result.get('summary',''))[:1000]}
+    except (AIUnavailable, ValueError, KeyError, TypeError, StopIteration):
+        return fallback, None

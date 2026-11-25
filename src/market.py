@@ -33,6 +33,8 @@ class Market:
         if server not in SERVERS:
             raise ValueError('Invalid server')
         self.client = ExpertOptionAsync(token, demo=True, url=SERVERS[server])
+        for method in ('debug','info','warning','error'):
+            setattr(self.client.logger,method,lambda *args,**kwargs: None)
         # Prevent trade-execution messages in this application.
         original = self.client.client.send
         allowed = {'ping', 'multipleAction', 'userGroup', 'profile', 'assets',
@@ -53,6 +55,7 @@ class Market:
             check(data)
             await original(message)
         self.client.client.send = guarded
+        self.status = 'connecting'
         await asyncio.wait_for(self.client.connect(), timeout=35)
         raw = await asyncio.wait_for(self.client.fetch_assets(), timeout=15)
         self.assets = [{'id': int(a['id']),
@@ -75,16 +78,16 @@ class Market:
                     self.status = 'connection_failed'
                 await self.close()
 
-    async def candles(self, asset):
+    async def candles(self, asset, timeframe=60):
         async with self.lock:
             await self.connect()
             if asset not in {a['id'] for a in self.assets if a['active']}:
                 raise ValueError('Unknown or inactive asset')
-            cached = self.cache.get(asset)
+            cached = self.cache.get((asset,timeframe))
             if cached and time.monotonic() - cached[0] < 20:
                 return cached[1]
             df = await asyncio.wait_for(
-                self.client.get_candles(asset, 60, 0, duration=7200, count_request=1), 25)
+                self.client.get_candles(asset, timeframe, 0, duration=timeframe*120, count_request=1), 25)
             if not isinstance(df, pd.DataFrame):
                 df = pd.DataFrame(df)
             rows = []
@@ -98,5 +101,5 @@ class Market:
                     rows.append(dict(time=int(t.timestamp()), **v))
             rows = sorted({r['time']: r for r in rows}.values(),
                           key=lambda r: r['time'])[-150:]
-            self.cache[asset] = (time.monotonic(), rows)
+            self.cache[(asset,timeframe)] = (time.monotonic(), rows)
             return rows

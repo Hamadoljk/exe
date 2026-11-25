@@ -54,20 +54,46 @@ footer{padding:10px 3px 25px;color:#818baa;font-size:12px;text-align:center}
 [hidden]{display:none!important}
 @media(max-width:1120px){.shell{grid-template-columns:280px minmax(0,1fr)}.side{height:calc(100vh - 105px)}.market-item{grid-template-columns:25px minmax(0,1fr) 34px 55px 20px}.spark{display:none}.report-card{grid-template-columns:1fr}.snapshot{max-width:100%}}
 @media(max-width:770px){.shell{display:flex;flex-direction:column;padding:10px;gap:11px}.topbar{padding:0 14px;height:66px}.brand{font-size:16px}.statusbar .small{display:none}.side{height:310px;position:static}.market-item{grid-template-columns:28px minmax(0,1fr) 40px 76px 20px}.spark{display:block}.hero{padding:14px}.overview{grid-template-columns:1fr}.market-title{font-size:22px}.chart-area canvas{height:265px}.hero-top{flex-direction:column}.hero-tools{justify-content:flex-start}.metrics{grid-template-columns:repeat(3,1fr)}.report-card,.signal-card,.indicators-card{padding:15px}}
+
+/* v3: names are readable and stable-market ranking fits the whole sidebar */
+.shell{grid-template-columns:minmax(410px,445px) minmax(0,1fr)}
+.market-item{grid-template-columns:28px minmax(135px,1fr) 42px 65px 64px 17px;min-height:70px;gap:7px}
+.market-name{white-space:normal;overflow:visible;text-overflow:clip;word-break:normal;overflow-wrap:anywhere;line-height:1.35;font-size:13.5px}
+.market-item .payout{white-space:nowrap}
+.side .tabs{flex-wrap:wrap}.market-list{min-width:0}
+.stable-tools{padding:9px 18px 13px;border-top:1px solid var(--border);display:none;gap:9px}
+.stable-tools.visible{display:flex;flex-direction:column}
+.stable-tools .secondary{font-size:12px;padding:9px}.stable-tools .small{line-height:1.5}
+.stable-rank{color:#a2f0d3;font-size:11px;display:block}
+.next-outlook{margin-top:16px;border:1px solid #3a4b6c;border-radius:13px;padding:14px;background:#1a2740}
+.next-outlook .next-main{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.next-outlook .next-arrow{font-size:34px;font-weight:900}
+.next-outlook .next-warning{font-size:11px;color:var(--muted);margin:6px 0 0}
+.language-toggle{padding:8px 11px;border:1px solid #4e6184;border-radius:9px;background:#222a40;color:#d1e1ff;font-size:12px;white-space:nowrap}
+.live-pill{display:inline-flex;align-items:center;padding:6px 12px;background:#1a3641;border:1px solid #366269;border-radius:10px;color:#80dcc4;font-size:12px}
+#lastTick{color:#9cb9d4;font-size:12px}
+html[dir=ltr] .market-name{direction:ltr;text-align:left}
+html[dir=ltr] .market-item{text-align:left}
+html[dir=ltr] .market-title{direction:ltr;text-align:left}
+html[dir=ltr] .metric b{direction:ltr;text-align:left}
+html[dir=ltr] .market-item.selected{border-left:3px solid var(--blue);border-right:0}
+@media(max-width:1200px){.shell{grid-template-columns:minmax(345px,375px) minmax(0,1fr)}.market-item{grid-template-columns:26px minmax(130px,1fr) 42px 48px 20px}.spark{width:48px}}
+@media(max-width:770px){.shell{grid-template-columns:1fr}.side{height:345px}.market-item{grid-template-columns:28px minmax(145px,1fr) 42px 60px 18px;min-height:65px}.spark{width:60px}.live-pill{font-size:11px}.hero-tools{gap:6px}}
+
 </style>
 </head><body>
-<header class="topbar"><div class="brand">EO <b>INTELLIGENCE</b></div><div class="statusbar"><span id="statusLight" class="dot"></span><span id="status">جارٍ الفحص</span><span class="status-label small" id="connectionDetail"></span></div></header>
+<header class="topbar"><div class="brand">EO <b>INTELLIGENCE</b></div><div class="statusbar"><button id="languageToggle" class="language-toggle" type="button">English</button><span id="statusLight" class="dot"></span><span id="status">جارٍ الفحص</span><span class="status-label small" id="connectionDetail"></span></div></header>
 <section id="loginScreen" hidden><div class="panel login-card"><h2 class="heading" style="margin-bottom:17px">لوحة تحليل الأسواق</h2><p class="quiet">كلمة المرور</p><input id="password" type="password" autocomplete="current-password" placeholder="••••••••" aria-label="كلمة المرور"><button id="signIn" class="primary">دخول</button><p id="loginError"></p></div></section>
 <div class="shell" id="dashboard" hidden>
-<aside class="panel side"><div class="side-head"><div class="flex"><h2 class="heading">الأسواق <span style="color:var(--blue)">●</span></h2><small class="quiet" id="marketCount">—</small></div><div class="small quiet" id="scanProgress">بانتظار البيانات</div><input class="search" id="marketSearch" placeholder="بحث عن السوق..." autocomplete="off"><div class="tabs"><button class="chip active" data-filter="all">الكل</button><button class="chip" data-filter="active">المتاحة</button><button class="chip" data-filter="up">صعود ↑</button><button class="chip" data-filter="down">هبوط ↓</button></div></div><div id="marketList" class="market-list"></div></aside>
+<aside class="panel side"><div class="side-head"><div class="flex"><h2 class="heading"><span id="marketsHeading">الأسواق</span> <span style="color:var(--blue)">●</span></h2><small class="quiet" id="marketCount">—</small></div><div class="small quiet" id="scanProgress">بانتظار البيانات</div><input class="search" id="marketSearch" placeholder="بحث عن السوق..." autocomplete="off"><div class="tabs"><button class="chip active" data-filter="all">الكل</button><button class="chip" data-filter="active">المتاحة</button><button class="chip" data-filter="up">صعود ↑</button><button class="chip" data-filter="down">هبوط ↓</button><button class="chip" data-filter="stable">🛡 السوق المستقر</button></div></div><div id="stableTools" class="stable-tools"><button id="stableScan" type="button" class="secondary">⌕ البحث عن أقل الأسواق تذبذباً</button><div class="small quiet" id="stableInfo">يقارن ATR والتذبذب الفعلي بين الأسواق</div></div><div id="marketList" class="market-list"></div></aside>
 <div class="main-col">
-<section class="panel hero"><div class="hero-top"><div><div class="tag"><span class="dot ok"></span> متابعة الأسواق من التوكن</div><h1 id="assetTitle" class="market-title">اختر السوق</h1><div class="quiet" id="assetMeta">جلب أسعار حقيقية من مصدر Expert Option</div></div><div class="hero-tools"><button id="reloadMarket" class="secondary">↻ تحديث</button><button id="analyzeButton" class="primary">✦ تحليل الذكاء الاصطناعي</button></div></div><div id="connectionWarning" class="alert" hidden></div><div class="chart-area"><canvas id="priceChart" aria-label="رسم شموع السعر التاريخية"></canvas><div class="chart-caption"><span id="chartFrame">الإطار الزمني: تلقائي</span><span id="lastCandle">—</span></div></div></section>
+<section class="panel hero"><div class="hero-top"><div><div class="tag"><span class="dot ok"></span> متابعة الأسواق من التوكن</div><h1 id="assetTitle" class="market-title">اختر السوق</h1><div class="quiet" id="assetMeta">جلب أسعار حقيقية من مصدر Expert Option</div></div><div class="hero-tools"><span class="live-pill" id="liveStatus">● تحديث كل ثانيتين</span><button id="reloadMarket" class="secondary">↻ تحديث</button><button id="analyzeButton" class="primary">✦ تحليل الذكاء الاصطناعي</button></div></div><div id="connectionWarning" class="alert" hidden></div><div class="chart-area"><canvas id="priceChart" aria-label="رسم شموع السعر التاريخية"></canvas><div class="chart-caption"><span id="chartFrame">الإطار الزمني: تلقائي</span><span id="lastCandle">—</span><span id="lastTick">آخر تحديث حي: —</span></div></div></section>
 <div class="overview">
-<section class="panel signal-card"><div class="card-label">الإشارة من اتجاه السوق</div><div class="signal-row"><div><div id="signalWord">انتظار</div><div class="quiet" id="signalReason">بانتظار بيانات السوق</div></div><div id="arrow" class="arrow-circle">↔</div></div><div class="info-grid"><div class="info"><span class="small quiet">الوقت المختار</span><strong id="bestTime">تلقائي</strong></div><div class="info"><span class="small quiet">قوة المؤشرات*</span><strong id="strength">—</strong></div><div class="info"><span class="small quiet">حالة السوق</span><strong id="regime">—</strong></div><div class="info"><span class="small quiet">التذبذب</span><strong id="volatility">—</strong></div></div><div class="note">* قوة المؤشرات ليست نسبة ربح أو دقة متوقعة.</div></section>
-<section class="panel indicators-card"><div class="flex"><h2 class="heading">المؤشرات والترند</h2><small class="quiet" id="indicatorPeriod">—</small></div><div class="metrics" id="metrics"></div><div class="quiet small" style="margin-top:12px">EMA · MACD · RSI · ATR · تقلب السعر. تحليل بلا تنفيذ صفقات.</div></section>
+<section class="panel signal-card"><div class="card-label" id="signalHeading">الإشارة من اتجاه السوق</div><div class="signal-row"><div><div id="signalWord">انتظار</div><div class="quiet" id="signalReason">بانتظار بيانات السوق</div></div><div id="arrow" class="arrow-circle">↔</div></div><div class="info-grid"><div class="info"><span class="small quiet">الوقت المختار</span><strong id="bestTime">تلقائي</strong></div><div class="info"><span class="small quiet">قوة المؤشرات*</span><strong id="strength">—</strong></div><div class="info"><span class="small quiet">حالة السوق</span><strong id="regime">—</strong></div><div class="info"><span class="small quiet">التذبذب</span><strong id="volatility">—</strong></div></div><div class="next-outlook"><div class="small quiet" id="nextTitle">الشمعة القادمة • سيناريو احتمالي</div><div class="next-main"><strong id="nextLabel">بانتظار الشموع</strong><span id="nextArrow" class="next-arrow">↔</span></div><div class="small quiet" id="nextPattern">—</div><div class="small quiet" id="nextATR">—</div><p class="next-warning" id="nextDisclaimer">تقدير فني غير مضمون، وقد يتغير مع كل شمعة جديدة.</p></div><div class="note" id="strengthDisclaimer">* قوة المؤشرات ليست نسبة ربح أو دقة متوقعة.</div></section>
+<section class="panel indicators-card"><div class="flex"><h2 class="heading" id="indicatorsHeading">المؤشرات والترند</h2><small class="quiet" id="indicatorPeriod">—</small></div><div class="metrics" id="metrics"></div><div class="quiet small" style="margin-top:12px">EMA · MACD · RSI · ATR · تقلب السعر. تحليل بلا تنفيذ صفقات.</div></section>
 </div>
-<section class="panel report-card"><div class="report-body"><div class="flex"><h2 class="heading">تقرير الذكاء الاصطناعي</h2><span class="badge-ai" id="provider">Groq / Gemini / OpenCode</span></div><div class="report-text" id="aiText">سيختار النظام أفضل إطار من الأطر التي وصلت بياناتها عند طلب التحليل.</div><div class="quiet small" id="reportNote">لا تُرسل مفاتيح المنصة أو بيانات الحساب لمزودي AI.</div><div style="margin-top:14px"><button class="secondary" id="exportButton">↓ حفظ صورة التحليل PNG</button></div></div><div class="snapshot"><div class="flex"><b>لقطة التحليل</b><small class="quiet" id="snapshotTime">مباشر عند توفر البيانات</small></div><canvas id="snapshotCanvas" aria-label="صورة الرسم والتحليل"></canvas><div class="small quiet">صورة مولّدة من بيانات الشموع، وليست توقعاً بصرياً.</div></div></section>
-<footer>التحليل معلوماتي؛ لا ضمانات للاتجاه أو الأرباح. الأسواق غير المتاحة من الوسيط تُعرض بحالة «غير متاح» ولا تُختلق لها أسعار.</footer>
+<section class="panel report-card"><div class="report-body"><div class="flex"><h2 class="heading" id="aiHeading">تقرير الذكاء الاصطناعي</h2><span class="badge-ai" id="provider">Groq / Gemini / OpenCode</span></div><div class="report-text" id="aiText">سيختار النظام أفضل إطار من الأطر التي وصلت بياناتها عند طلب التحليل.</div><div class="quiet small" id="reportNote">لا تُرسل مفاتيح المنصة أو بيانات الحساب لمزودي AI.</div><div style="margin-top:14px"><button class="secondary" id="exportButton">↓ حفظ صورة التحليل PNG</button></div></div><div class="snapshot"><div class="flex"><b>لقطة التحليل</b><small class="quiet" id="snapshotTime">مباشر عند توفر البيانات</small></div><canvas id="snapshotCanvas" aria-label="صورة الرسم والتحليل"></canvas><div class="small quiet">صورة مولّدة من بيانات الشموع، وليست توقعاً بصرياً.</div></div></section>
+<footer id="legalDisclaimer">التحليل معلوماتي؛ لا ضمانات للاتجاه أو الأرباح. الأسواق غير المتاحة من الوسيط تُعرض بحالة «غير متاح» ولا تُختلق لها أسعار.</footer>
 </div></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -76,7 +102,7 @@ const regimeArabic={trending:'ترند واضح',ranging:'تذبذب عرضي',q
 const volArabic={high:'مرتفع',normal:'متوسط',low:'منخفض',unknown:'غير محدد'};
 const signalArabic={CALL:'صعود',PUT:'هبوط',WAIT:'انتظار'};
 const directionArrow={CALL:'↑',PUT:'↓',WAIT:'↔'};
-const normalized=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const normalized=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 async function api(url,opts={}){const r=await fetch(url,{cache:'no-store',...opts});if(r.status===401){$('loginScreen').hidden=false;$('dashboard').hidden=true;throw new Error('unauthorized')}if(!r.ok){let v={};try{v=await r.json()}catch(_){}throw new Error(typeof v.detail==='string'?v.detail:'request_failed')}return r.json()}
 function showLogin(){ $('loginScreen').hidden=false;$('dashboard').hidden=true }
 function showDashboard(){ $('loginScreen').hidden=true;$('dashboard').hidden=false }
@@ -88,7 +114,7 @@ function iconFor(name){const n=name.toLowerCase();return /\b(usd|eur|gbp|jpy|aud
 function drawSpark(c,v){let x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);if(!v||v.length<2)return;const lo=Math.min(...v),hi=Math.max(...v),y=value=>25-(value-lo)/(hi-lo||1)*21;x.lineWidth=2;x.strokeStyle=v[v.length-1]>=v[0]?'#1fd4a2':'#f06c83';x.beginPath();v.forEach((n,i)=>{let px=2+i/(v.length-1)*73;i?x.lineTo(px,y(n)):x.moveTo(px,y(n))});x.stroke()}
 function renderMarket(row){let b=document.createElement('button');b.className='market-item'+(row.id===selected?' selected':'')+(row.unavailable?' unavailable':'');b.disabled=!!row.unavailable;
 let ico=document.createElement('span');ico.className='market-icon';ico.textContent=iconFor(row.name);
-let name=document.createElement('span');name.className='market-name';name.textContent=row.name;
+let name=document.createElement('span');name.className='market-name';name.textContent=row.name;name.title=row.name;b.title=row.name;
 let p=document.createElement('span');p.className='payout';p.textContent=row.unavailable?'—':row.profit>0?row.profit+'%':'—';
 let c=document.createElement('canvas');c.className='spark';c.width=77;c.height=29;drawSpark(c,row.spark);
 let dir=document.createElement('span');dir.className='mini-dir '+(row.signal==='CALL'?'up':row.signal==='PUT'?'down':'');dir.textContent=row.unavailable?'×':directionArrow[row.signal]||'·';
@@ -122,7 +148,7 @@ function drawChart(canvas,rows,signal,compact=false){
  canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);ctx.fillStyle='#121827';ctx.fillRect(0,0,w,h);
  ctx.strokeStyle='#28334b';ctx.lineWidth=1;
  for(let i=1;i<6;i++){let y=h*i/6;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
- const r=(rows||[]).slice(compact?-35:-95);if(!r.length){ctx.font='14px Tahoma';ctx.fillStyle='#8492b7';ctx.textAlign='center';ctx.fillText('بانتظار الشموع الحقيقية',w/2,h/2);return}
+ const r=(rows||[]).slice(compact?-35:-95);if(!r.length){ctx.font='14px Tahoma';ctx.fillStyle='#8492b7';ctx.textAlign='center';ctx.fillText(language==='en'?'Waiting for market candles':'بانتظار الشموع الحقيقية',w/2,h/2);return}
  const low=Math.min(...r.map(v=>v.low)),high=Math.max(...r.map(v=>v.high)),size=high-low||Math.abs(high)*.01||1,pad=17,top=15,bottom=compact?20:43;
  const y=n=>top+(high-n)/size*(h-top-bottom),step=(w-(compact?15:75))/r.length;
  r.forEach((v,i)=>{const px=(i+.5)*step;ctx.fillStyle=ctx.strokeStyle=v.close>=v.open?'#1fd4a2':'#f06c83';ctx.beginPath();ctx.moveTo(px,y(v.high));ctx.lineTo(px,y(v.low));ctx.stroke();ctx.fillRect(px-step*.26,Math.min(y(v.open),y(v.close)),Math.max(1,step*.52),Math.max(1,Math.abs(y(v.open)-y(v.close))))});
@@ -165,7 +191,7 @@ async function requestAI(){
  const id=selected;if(id===null||requestingAI)return;
  requestingAI=true;setText('aiText','جارٍ اختيار الوقت المناسب وتحليل الترند والتذبذب...');
  $('analyzeButton').disabled=true;
- try{const x=await api('/api/ai/'+id,{method:'POST'});if(selected===id){report=x;render()}}
+ try{const x=await api('/api/ai/'+id+'?lang='+language,{method:'POST'});if(selected===id){report=x;render()}}
  catch(e){if(selected===id){report=null;setText('aiText','تعذر استلام تحليل AI: '+(e.message==='unauthorized'?'سجّل الدخول':e.message));setText('provider','AI غير متاح')}}
  finally{requestingAI=false;$('analyzeButton').disabled=false}
 }
@@ -204,5 +230,253 @@ async function refresh(){
  }catch(e){if(e.message==='unauthorized')showLogin();else{setText('status','فشل الاتصال بالموقع');$('statusLight').className='dot bad'}}
  finally{loading=false}
 }
+
+/* Live & bilingual extensions. All prices originate from EO API responses. */
+let language='ar',stableData=null,stableFetchAt=0,liveData=null,liveFetchAt=0,liveBusy=false,stableBusy=false,lastWatched=null;
+const dict={
+ ar:{
+  markets:'الأسواق',search:'بحث عن السوق...',all:'الكل',available:'المتاحة',up:'صعود ↑',down:'هبوط ↓',
+  stable:'🛡 السوق المستقر',stableScan:'⌕ بحث شامل عن الأقل تذبذباً',stableWait:'بانتظار تحليل الأسواق النشطة',
+  stableCount:'أسواق مصنفة حسب أقل تذبذب',indicators:'المؤشرات والترند',aiHeading:'تقرير الذكاء الاصطناعي',
+  signalHeading:'إشارة مؤشرات السوق',loginHeading:'لوحة تحليل الأسواق',password:'كلمة المرور',signIn:'دخول',
+  analyze:'✦ تحليل الذكاء الاصطناعي',refresh:'↻ تحديث',snapshot:'↓ حفظ صورة التحليل PNG',
+  nextTitle:'الشمعة القادمة • سيناريو محتمل',nextUp:'ميل للصعود ↑',nextDown:'ميل للهبوط ↓',
+  nextFlat:'غير محسوم ↔',nextMissing:'بانتظار الشموع',nextRisk:'لا توجد توقعات مضمونة؛ قد يتغير اتجاه الشمعة فوراً.',
+  atrLabel:'متوسط مدى الشمعة التاريخي (ATR)',pattern:'نمط الشمعة',strengthNote:'* قوة المؤشرات هي مقياس توافق فني، وليست نسبة فوز.',
+  livePolling:'فحص كل ثانيتين',liveActive:'● بث شموع مباشر',liveFallback:'◌ تحديث من بيانات الشموع',
+  liveNever:'لم تصل تحديثات لحظية بعد',liveLast:'آخر وصول',connected:'متصل بالمنصة',
+  connecting:'جارٍ الاتصال بالمنصة',disconnected:'تعذر الاتصال بالمنصة',
+  readOnly:'عرض البيانات فقط',marketCount:'سوق',
+  scanned:'تم فحص',tf:'الإطار الزمني المختار',auto:'تلقائي',
+  oneMin:'دقيقة',mins:'دقائق',sideTrend:'ترند',sideRange:'عرضي',quiet:'حركة ضعيفة',
+  trend:'ترند واضح',ranging:'تذبذب عرضي',volatile:'تقلب قوي',unknown:'غير محدد',
+  high:'مرتفع',normal:'متوسط',low:'منخفض',rise:'صعود',fall:'هبوط',wait:'انتظار',
+  lastCandle:'آخر شمعة',lastPrice:'آخر سعر',nextPattern:'النمط',
+  nextInvalid:'لا يوجد تاريخ شموع كافٍ',stableMethod:'أقل تذبذب = ATR% + تقلب العائد، لا يعني ربحاً مضموناً.',
+  noStable:'لا توجد بيانات كافية للترتيب بعد',scanQueued:'أُضيفت الأسواق للطابور، وسيظهر الترتيب مع وصول البيانات.',
+  aiHint:'اضغط تحليل الذكاء الاصطناعي لاختيار أفضل فترة وشرح الشموع.',
+  aiPending:'جارٍ تحليل المؤشرات والشمعة القادمة...',aiSafety:'المخرجات التحليلية لا تضمن اتجاه الشمعة القادمة.',
+  footer:'التحليل معلوماتي فقط؛ الاستقرار وقوة المؤشرات لا يضمنان أرباحاً. الأسواق والأسعار مصدرها التوكن، بلا أسعار وهمية.',
+  marketUnavailable:'السوق غير متاح من المنصة',loss:'لا توجد نتيجة',dataOld:'الشموع قديمة، بانتظار بيانات جديدة',
+  period:'الفترة',last:'آخر تحديث'
+ },
+ en:{
+  markets:'Markets',search:'Search markets...',all:'All',available:'Open',up:'Up ↑',down:'Down ↓',
+  stable:'🛡 Stable markets',stableScan:'⌕ Search all for lowest volatility',stableWait:'Waiting for active-market scans',
+  stableCount:'Markets ranked by lowest measured volatility',indicators:'Trend & indicators',aiHeading:'AI market analysis',
+  signalHeading:'Technical market signal',loginHeading:'Market analysis dashboard',password:'Password',signIn:'Sign in',
+  analyze:'✦ Analyze with AI',refresh:'↻ Refresh',snapshot:'↓ Save analysis image PNG',
+  nextTitle:'Next candle • tentative scenario',nextUp:'Potential upward candle ↑',nextDown:'Potential downward candle ↓',
+  nextFlat:'Uncertain ↔',nextMissing:'Waiting for candles',nextRisk:'Not guaranteed; the next candle may reverse immediately.',
+  atrLabel:'Typical historical candle range (ATR)',pattern:'Candle pattern',strengthNote:'* Indicator agreement is not a win probability.',
+  livePolling:'Checks every 2 seconds',liveActive:'● Live candle stream',liveFallback:'◌ Historical candle refresh',
+  liveNever:'No live tick yet',liveLast:'Last received',connected:'Connected to broker',
+  connecting:'Connecting to broker',disconnected:'Unable to connect to broker',
+  readOnly:'Read-only data',marketCount:'markets',
+  scanned:'Scanned',tf:'Automatically selected timeframe',auto:'Auto',
+  oneMin:'minute',mins:'minutes',sideTrend:'Trend',sideRange:'Sideways',quiet:'Quiet',
+  trend:'Clear trend',ranging:'Ranging',volatile:'Highly volatile',unknown:'Unknown',
+  high:'High',normal:'Normal',low:'Low',rise:'Up',fall:'Down',wait:'Wait',
+  lastCandle:'Last candle',lastPrice:'Last price',nextPattern:'Pattern',
+  nextInvalid:'Insufficient candle history',stableMethod:'Lower volatility is measured using ATR% and return variability; it does not guarantee profitable trades.',
+  noStable:'Not enough scanned market data yet',scanQueued:'All active markets queued; rankings update as candles arrive.',
+  aiHint:'Press Analyze with AI for timeframe selection and candle commentary.',
+  aiPending:'Analyzing trend and next candle...',aiSafety:'Technical scenarios do not guarantee the next candle direction.',
+  footer:'Informational analysis only. Stable markets and indicator strength do not guarantee profit. Prices come only from the broker feed.',
+  marketUnavailable:'Market not returned by broker',loss:'No result',dataOld:'Stale data, waiting for newer candles',
+  period:'Timeframe',last:'Last update'
+ }
+};
+const tr=key=>(dict[language]||dict.ar)[key]||key;
+const patterns={
+ doji:{ar:'دوجي • تردد',en:'Doji • indecision'},
+ hammer:{ar:'مطرقة • احتمال انعكاس',en:'Hammer • reversal watch'},
+ shooting_star:{ar:'شهاب هابط',en:'Shooting star'},
+ bullish_engulfing:{ar:'ابتلاع شرائي',en:'Bullish engulfing'},
+ bearish_engulfing:{ar:'ابتلاع بيعي',en:'Bearish engulfing'},
+ bullish_body:{ar:'جسم شمعة صاعد',en:'Bullish body'},
+ bearish_body:{ar:'جسم شمعة هابط',en:'Bearish body'},
+ no_clear_pattern:{ar:'لا يوجد نموذج قوي',en:'No clear pattern'},
+ insufficient_data:{ar:'شموع غير كافية',en:'Insufficient data'}
+};
+const translatedReasons={
+'زخم صعودي مع توافق المتوسطات وMACD':'Upward momentum with aligned averages and MACD',
+'زخم هبوطي مع توافق المتوسطات وMACD':'Downward momentum with aligned averages and MACD',
+'السوق متذبذب أو ضعيف الاتجاه؛ لا توجد إشارة واضحة':'Sideways or weak trend. No reliable direction.',
+'تقلبات مرتفعة؛ الإشارة غير مستقرة':'High volatility. The signal is unstable.',
+'تضارب بين الزخم والاتجاه؛ الأفضل المراقبة':'Trend and momentum conflict. Waiting is safer.',
+'بيانات غير كافية أو قديمة':'Insufficient or stale market data.',
+'بانتظار وصول بيانات الشموع':'Awaiting real market candles',
+'بانتظار تحديث البيانات':'Waiting for fresh market data',
+'التحليل قديم؛ بانتظار بيانات جديدة من السوق':'Analysis is stale; awaiting fresh candles'
+};
+const oldRenderMarket=renderMarket;
+renderMarket=function(row){
+ const el=oldRenderMarket(row);
+ const name=el.querySelector('.market-name');if(name){name.title=row.name;name.style.whiteSpace='normal';name.style.textOverflow='clip';}
+ if(row.stableRank){
+  const p=el.querySelector('.payout');if(p){p.textContent=String(row.stableRank);p.title='ATR '+num(row.atr_percent)+'%';}
+  if(name){const extra=document.createElement('span');extra.className='stable-rank';extra.textContent='ATR '+num(row.atr_percent)+'% · '+num(row.return_volatility_percent)+'%';name.append(extra)}
+  el.title=row.name+' | ATR '+num(row.atr_percent)+'%';
+ }
+ return el;
+};
+const oldListAssets=listAssets;
+listAssets=function(){
+ const root=$('marketList'),savedScroll=root.scrollTop;
+ if(filter==='stable'){
+  $('stableTools').classList.add('visible');
+  const q=normalized($('marketSearch').value);
+  const ranked=(stableData?.ranked||[]).filter(x=>normalized(x.name).includes(q));
+  root.replaceChildren();
+  for(let i=0;i<ranked.length;i++){
+   const item=ranked[i],a=assets.find(v=>v.id===item.id);
+   if(a)root.append(renderMarket({...a,stableRank:i+1,atr_percent:item.atr_percent,return_volatility_percent:item.return_volatility_percent}));
+  }
+  if(!ranked.length){const p=document.createElement('p');p.className='quiet';p.style.padding='20px';p.textContent=tr('noStable');root.append(p)}
+  $('marketCount').textContent=ranked.length+' '+tr('marketCount');
+  if(!stableBusy && Date.now()-stableFetchAt>10000)refreshStable();
+ }else{
+  $('stableTools').classList.remove('visible');
+  oldListAssets();
+ }
+ root.scrollTop=savedScroll;
+};
+async function refreshStable(){
+ if(stableBusy||$('dashboard').hidden)return;
+ stableBusy=true;
+ try{
+  const data=await api('/api/stable');
+  stableData=data;stableFetchAt=Date.now();
+  $('stableInfo').textContent=tr('stableCount')+' • '+data.scanned+'/'+data.total+'. '+tr('stableMethod');
+  if(filter==='stable')listAssets();
+ }catch(e){$('stableInfo').textContent=tr('noStable')}
+ finally{stableBusy=false}
+}
+$('stableScan').onclick=async()=>{
+ $('stableInfo').textContent=tr('scanQueued');
+ try{await api('/api/stable/scan',{method:'POST'});await refreshStable()}
+ catch(e){$('stableInfo').textContent=tr('noStable')}
+};
+function formatPattern(code){return (patterns[code]&&patterns[code][language])||tr('unknown')}
+const oldCurrentView=currentView;
+currentView=function(){
+ const base=oldCurrentView();
+ if(liveData && liveData.asset_id===selected && Date.now()-liveFetchAt<7000 && liveData.candles?.length){
+  const technical=liveData.provisional||{};
+  if(technical.indicators&&Object.keys(technical.indicators).length){
+   return {...base,...technical,candles:liveData.candles,timeframe:liveData.timeframe,
+           next_candle:base.next_candle||technical.next_candle,liveProvisional:!!liveData.stream_fresh};
+  }
+  return {...base,candles:liveData.candles,timeframe:liveData.timeframe};
+ }
+ return base;
+};
+function nextCandleUI(){
+ const x=currentView(),next=x.next_candle||{},direction=next.direction||'flat';
+ const title=direction==='up'?tr('nextUp'):direction==='down'?tr('nextDown'):
+   !next.last_close?tr('nextMissing'):tr('nextFlat');
+ setText('nextTitle',tr('nextTitle'));
+ setText('nextLabel',title);
+ setText('nextArrow',direction==='up'?'↑':direction==='down'?'↓':'↔');
+ $('nextArrow').className='next-arrow '+(direction==='up'?'up':direction==='down'?'down':'warn');
+ setText('nextPattern',tr('nextPattern')+': '+formatPattern(next.pattern));
+ setText('nextATR',next.expected_range_pct!==null&&next.expected_range_pct!==undefined?
+  tr('atrLabel')+': '+num(next.expected_range_pct)+'%' : tr('nextInvalid'));
+ setText('nextDisclaimer',tr('nextRisk'));
+}
+function updateLiveBadge(){
+ const live=liveData&&liveData.asset_id===selected&&liveData.stream_fresh;
+ setText('liveStatus',live?tr('liveActive'):tr('liveFallback')+' • '+tr('livePolling'));
+ const last=liveData?.last_stream_at;
+ setText('lastTick',last?tr('liveLast')+': '+new Date(last*1000).toLocaleTimeString(language==='ar'?'ar-KW':'en-US'):
+    tr('liveNever'));
+}
+function localize(){
+ document.documentElement.lang=language;document.documentElement.dir=language==='ar'?'rtl':'ltr';
+ $('languageToggle').textContent=language==='ar'?'English':'العربية';
+ $('marketsHeading').textContent=tr('markets');
+ $('marketSearch').placeholder=tr('search');
+ for(const key of ['all','active','up','down','stable']){
+  const b=document.querySelector('[data-filter="'+key+'"]');
+  if(b)b.textContent=tr(key==='active'?'available':key);
+ }
+ $('stableScan').textContent=tr('stableScan');
+ $('indicatorsHeading').textContent=tr('indicators');
+ $('aiHeading').textContent=tr('aiHeading');
+ $('signalHeading').textContent=tr('signalHeading');
+ $('analyzeButton').textContent=tr('analyze');
+ $('reloadMarket').textContent=tr('refresh');
+ $('exportButton').textContent=tr('snapshot');
+ $('signIn').textContent=tr('signIn');
+ document.querySelector('#loginScreen h2').textContent=tr('loginHeading');
+ $('password').placeholder=tr('password');
+ $('strengthDisclaimer').textContent=tr('strengthNote');
+ $('legalDisclaimer').textContent=tr('footer');
+ const texts=[tr('tf'),tr('strengthNote').split(' ')[0],tr('sideTrend'),tr('ranging')];
+ const infoLabels=document.querySelectorAll('.signal-card .info .small');
+ const enLabels=['Selected timeframe','Indicator strength*','Market regime','Volatility'];
+ const arLabels=['الوقت المختار','قوة المؤشرات*','حالة السوق','التذبذب'];
+ infoLabels.forEach((el,i)=>{el.textContent=(language==='en'?enLabels:arLabels)[i]});
+ const st=lastStatus.status;
+ if(st) setText('status',st==='connected'?tr('connected'):
+  ['connecting','authenticating','loading_assets'].includes(st)?tr('connecting'):tr('disconnected'));
+ if(st==='connected')setText('connectionDetail',tr('readOnly'));
+ if(lastStatus.total!==undefined)setText('scanProgress',
+    tr('scanned')+' '+lastStatus.scanned+' / '+lastStatus.total);
+ const a=assets.find(v=>v.id===selected),x=currentView();
+ if(language==='en'){
+  setText('assetMeta',a?'Broker payout: '+num(a.profit)+'%':'Expert Option markets');
+  setText('signalWord',x.signal==='CALL'?tr('rise'):x.signal==='PUT'?tr('fall'):tr('wait'));
+  setText('signalReason',translatedReasons[x.reason]||x.reason||tr('nextMissing'));
+  setText('regime',({trending:tr('trend'),ranging:tr('ranging'),volatile:tr('volatile'),quiet:tr('quiet')})[x.regime]||tr('unknown'));
+  setText('volatility',({high:tr('high'),normal:tr('normal'),low:tr('low')})[x.volatility]||tr('unknown'));
+  const tf=x.timeframe?x.timeframe/60+' '+(x.timeframe===60?tr('oneMin'):tr('mins')):tr('auto');
+  setText('chartFrame',tr('tf')+': '+tf);setText('bestTime',tf);setText('indicatorPeriod',tf);
+  setText('lastCandle',x.candles?.length?tr('lastCandle')+': '+new Date(x.candles.at(-1).time*1000).toLocaleString('en-US'):'—');
+  if(!report&&!requestingAI)setText('aiText',tr('aiHint'));
+ }else if(!report&&!requestingAI)setText('aiText',tr('aiHint'));
+ if(report)setText('reportNote',tr('aiSafety'));
+ nextCandleUI();updateLiveBadge();
+}
+const originalRender=render;
+render=function(){originalRender();localize()};
+const originalSelect=selectAsset;
+selectAsset=async function(id){
+ liveData=null;lastWatched=id;
+ api('/api/watch/'+id,{method:'POST'}).catch(()=>{});
+ return originalSelect(id);
+};
+const originalRefresh=refresh;
+refresh=async function(){
+ await originalRefresh();
+ if(!$('dashboard').hidden && selected!==null && selected!==lastWatched){
+  lastWatched=selected;api('/api/watch/'+selected,{method:'POST'}).catch(()=>{});
+ }
+ if(!$('dashboard').hidden){
+  if(filter==='stable' && Date.now()-stableFetchAt>10000)refreshStable();
+  localize();
+ }
+};
+async function pollLive(){
+ if(liveBusy||selected===null||$('dashboard').hidden||document.hidden)return;
+ liveBusy=true;const id=selected;
+ try{
+  const v=await api('/api/live/'+id);
+  if(selected!==id)return;
+  liveData=v;liveFetchAt=Date.now();
+  render();
+ }catch(e){}
+ finally{liveBusy=false}
+}
+$('languageToggle').onclick=()=>{
+ language=language==='ar'?'en':'ar';
+ report=null;seenAI.delete(selected);
+ render();listAssets();
+ if(filter==='stable')refreshStable();
+};
+setInterval(pollLive,2000);
+setInterval(()=>{if(filter==='stable'&&Date.now()-stableFetchAt>12000)refreshStable()},12000);
+
 showLogin();refresh();setInterval(refresh,12000);
 </script></body></html>

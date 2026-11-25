@@ -1,29 +1,25 @@
-# EO / Market Intelligence — read-only analyzer
+# EO Intelligence — Arabic / English live market analyzer
 
-Arabic, responsive FastAPI dashboard for Expert Option market OHLC data retrieved **only through the user's authorized session token**, with technical trends and ranging-market detection.
+Read-only Expert Option token-connected chart, market catalog, and technical analysis. **No automated trade execution.**
 
-## Features
-- All assets returned by the platform via `assets` are listed, including closed ones. The names from the user's screenshots are prioritized; requested names missing from the token response are labelled **unavailable** without fabricated prices or payouts.
-- Continuous market scanning of active assets. 1-, 5- and 15-minute candles are scanned in rounds, with selected assets prioritized. It may take time to scan large lists.
-- Trend/ranging/quiet/high-volatility classification from EMA9, EMA21, EMA50, MACD, RSI, ATR and return volatility. WAIT is shown when the evidence is not sufficient.
-- A technical default timeframe is selected using the available valid candle intervals. The optional AI report chooses between available frames, explains the findings and generates a market chart snapshot with a direction arrow.
-- Groq, Gemini and OpenCode Zen are available through Railway Variables. AI requests are on-demand for the selected asset and cached to avoid unnecessary provider costs.
-- Password-only browser login; no username field. Backend has no trade execution endpoint. The broker WebSocket messages are allowlisted, with only market-data requests.
+## Features (v3)
 
-## Railway Variables
-`DASHBOARD_PASSWORD`: unique strong password
-`EXPERT_OPTION_TOKEN`: authorized EO session token
-`EO_AUTHORIZED=1`: enable only when authorized
-`EXPERT_OPTION_SERVER=EUROPE`
-`AI_ANALYSIS_ENABLED=1`: enable optional AI calls
-`AI_PROVIDER=auto`
-`GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENCODE_API_KEY`: configured privately on Railway. Do not put values in source, chat or GitHub.
+- Shows the **full** market names with wrapping and tooltips, alongside the broker-provided payout and small historical sparkline. Requested assets from the screenshots are listed as unavailable if the broker token does not return them; no prices are fabricated.
+- **Every 2 seconds** the selected market view polls `GET /api/live/{id}`. A read-only WebSocket subscription delivers candles when the broker sends them; the chart updates on real packets. If no tick arrives, it falls back to refreshing that market's history roughly every 8 seconds. A 2-second UI check is *not* a promise that the broker changes its quote every 2 seconds.
+- Continuously scans **all active markets** in background, in 1-, 5-, and 15-minute rounds. The selected market gets refresh priority. Data may be incomplete until the full scan finishes.
+- Trend state uses EMA9/21/50, MACD and RSI; ranges and volatility use ATR and realized return volatility. Technical timeframe selection selects the most internally consistent **available** interval, not necessarily the most profitable one.
+- **Next candle scenario:** a tentative bullish/bearish/uncertain classification from completed candles, common candle patterns, trend/momentum and ATR. This is **not a prediction with validated success rate** and is not guaranteed.
+- **Stable Markets:** dedicated search and filter across all active scanned assets. Sorted by a normalized low-volatility metric: 65% ATR% + 35% realized 1m return volatility. Lower volatility only means calmer movement, **not safer or guaranteed profitable trades**.
+- Toggle Arabic ↔ English. Language is also passed to Groq/Gemini/OpenCode AI explanations. Broker token and account details stay server-side; AI receives only selected numeric candles and technical metrics.
+- Password-only login, on-demand AI explanations, downloadable PNG chart/signal summary.
+- No buy/sell endpoints, no execution or broker profit claims.
 
-Optional model IDs: `GROQ_MODEL=llama-3.3-70b-versatile`, `GEMINI_MODEL=gemini-2.5-flash`, `OPENCODE_MODEL=mimo-v2.5-free`. Pricing, quotas and model identifiers can change.
+## Railway settings
 
-## Debugging
-After deployment, sign in and view the connection status on the dashboard. A safe error code is returned by `/api/status`; it contains no token value. Railway runtime logs contain only the stage and error **type**, not exception messages.
+Use Railway project `tranquil-integrity` service `exe`. Maintain these as **secret variables** (never source control): `DASHBOARD_PASSWORD`, `EXPERT_OPTION_TOKEN`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENCODE_API_KEY`.
 
-The pinned unofficial library has an upstream constructor bug and uses an obsolete `websockets` keyword; `src/eo_adapter.py` repairs both without weakening TLS checks. If the platform denies unauthorised sessions or changes protocol, the application must show an explicit error rather than fabricated trading data.
+Other variables: `EO_AUTHORIZED=1` only if you are authorized to use this session, `AI_ANALYSIS_ENABLED=1` to allow AI calls, `AI_PROVIDER=auto` plus optional provider model names.
 
-No trade commands, success percentages, or guaranteed forecasts are provided. The profit % displayed beside a market is the platform's quoted payout, not probability of profit. The strength /100 reflects agreement of technical indicators, not calibrated success accuracy.
+The unofficial source package is pinned to a commit and needs `src/eo_adapter.py` to repair its broken upstream constructor and its outdated WebSocket header keyword. TLS validation remains enabled.
+
+Test locally: `pip install -r requirements.txt`, `python -m unittest discover -s tests -v`, `python main.py`. Railway's Dockerfile also runs the test suite during build.

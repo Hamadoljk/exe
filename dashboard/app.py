@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from src.ai import AIUnavailable, choose_frame, configured_providers, explain
 from src.market import Market, PREFERRED
-from src.signals import analyze, choose_best
+from src.signals import analyze, choose_best, stability_metric
 
 market=Market()
 log=logging.getLogger("uvicorn.error")
@@ -76,11 +76,45 @@ async def update_one(asset_id,frame):
                     "timeframe":x["timeframe"],"signal":x["signal"],
                     "strength":x["strength"],"regime":x["regime"],
                     "trend":x["trend"]} for x in opts],
-                "ai":ai_cache.get(asset_id,{}).get("report")}
+                "ai":None}
             scan_errors.pop(asset_id,None)
             scan_state["last_scan"]=time.time()
             if len(results) in (1, 5, 10, 20, 40, 60, 80, 100, 120):
                 log.info("EO scan progress: completed_assets=%d total_active=%d tf=%d last_candle_count=%d",len(results),sum(a["active"] for a in market.assets),frame,len(rows))
+
+async def live_worker():
+    """Track one market from the websocket without network polling every 2s.
+
+    If the stream is quiet, request the selected market at most every 7s.
+    The web browser can poll a read-only snapshot every 2s without fabricating
+    any candle updates and without generating 2s * total-markets requests.
+    """
+    last_fallback=0
+    last_watched=None
+    while True:
+        try:
+            market.ingest_live_messages()
+            selected=market.watched_asset
+            if selected!=last_watched:
+                last_watched=selected
+                last_fallback=0
+            if selected is not None and market.status=="connected":
+                if market.subscribed_asset!=selected:
+                    await market.watch_asset(selected)
+                if time.monotonic()-last_fallback>8:
+                    last_fallback=time.monotonic()
+                    try:
+                        await update_one(selected,60)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        log.warning("EO selected-market refresh failed: type=%s",type(exc).__name__)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("EO live feed loop: type=%s",type(exc).__name__)
+        await asyncio.sleep(.7)
+
 
 async def maintain():
     while True:
@@ -127,9 +161,10 @@ async def scanner():
 async def lifespan(app):
     t1=asyncio.create_task(maintain())
     t2=asyncio.create_task(scanner())
+    t3=asyncio.create_task(live_worker())
     yield
-    for t in (t1,t2):t.cancel()
-    for t in (t1,t2):
+    for t in (t1,t2,t3):t.cancel()
+    for t in (t1,t2,t3):
         with suppress(asyncio.CancelledError):await t
     await market.close()
 
@@ -176,7 +211,9 @@ def status():
             "last_connected":market.last_connected,"last_attempt":market.last_attempt,
             "total":total,"scanned":scanned,"scanning":dict(scan_state),
             "ai_enabled":os.getenv("AI_ANALYSIS_ENABLED","0")=="1",
-            "ai_available":configured_providers()}
+            "ai_available":configured_providers(),
+            "watched_asset":market.watched_asset,
+            "live_stream_active":market.live_snapshot(market.watched_asset,60)["fresh"] if market.watched_asset is not None else False}
 
 @app.get("/api/assets",dependencies=[Depends(auth)])
 def assets():
@@ -210,8 +247,99 @@ async def enqueue(asset_id:int):
         priority.put_nowait((asset_id,frame))
     return {"queued":True}
 
+@app.post("/api/watch/{asset_id}",dependencies=[Depends(auth)])
+async def watch(asset_id:int):
+    a=known(asset_id)
+    if not a or not a["active"]:
+        raise HTTPException(404,"Market unavailable")
+    market.watched_asset=asset_id
+    subscribed=await market.watch_asset(asset_id)
+    if not priority.full():
+        priority.put_nowait((asset_id,60))
+    return {"watching":asset_id,"subscribed":subscribed,"source":"Expert Option"}
+
+
+@app.get("/api/live/{asset_id}",dependencies=[Depends(auth)])
+def live(asset_id:int):
+    a=known(asset_id)
+    if a is None:
+        raise HTTPException(404,"Market unknown")
+    scan=public_result(asset_id)
+    tf=scan.get("timeframe") or 60
+    streamed=market.live_snapshot(asset_id,tf)
+    if not streamed["fresh"] and tf!=60:
+        # A one-minute live tick belongs to its enclosing 5m/15m candle.
+        # Never insert a 1m bar into a 5m/15m chart as if it were complete.
+        lower=market.live_snapshot(asset_id,60)
+        if lower["fresh"] and lower["candle"]:
+            bar=dict(lower["candle"])
+            bar["time"]=(bar["time"]//tf)*tf
+            streamed=dict(lower,candle=bar,source="websocket_60_aggregated")
+    candles=list(scan.get("candles") or [])
+    if streamed["fresh"] and streamed["candle"]:
+        r=streamed["candle"]
+        if candles and r["time"]==candles[-1]["time"]:
+            old=candles[-1]
+            candles[-1]={"time":r["time"],"open":old["open"],
+                         "high":max(old["high"],r["high"]),
+                         "low":min(old["low"],r["low"]),
+                         "close":r["close"]}
+        elif not candles or r["time"]>candles[-1]["time"]:
+            candles.append(r)
+    candles=candles[-120:]
+    provisional=analyze(candles,timeframe=tf,include_forming=True) if candles else None
+    return {"asset_id":asset_id,"timeframe":tf,"candles":candles,
+            "last_stream_at":streamed["received_at"],"stream_fresh":streamed["fresh"],
+            "source":streamed["source"] if streamed["fresh"] else "history_refresh",
+            "provisional":provisional,"server_time":time.time()}
+
+
+@app.get("/api/stable",dependencies=[Depends(auth)])
+def stable():
+    """Rank all active markets with fresh comparable 1m ATR & return-volatility.
+    This measures calmness only; it is not a prediction of profitable trades.
+    """
+    observed=[]
+    unavailable=0
+    active=[a for a in market.assets if a["active"]]
+    for a in active:
+        cached=frame_cache.get(a["id"],{}).get(60)
+        if not cached or time.time()-cached["at"]>210:
+            unavailable+=1
+            continue
+        analysis=cached["analysis"]
+        metric=stability_metric(analysis)
+        if metric is None:
+            unavailable+=1
+            continue
+        indicators=analysis["indicators"]
+        observed.append({"id":a["id"],"name":a["name"],
+                         "payout":a["profit"],"regime":analysis["regime"],
+                         "signal":analysis["signal"],"trend":analysis["trend"],
+                         "atr_percent":indicators["ATR%"],
+                         "return_volatility_percent":indicators["Volatility%"],
+                         "score":metric,"last_scan":cached["at"]})
+    observed.sort(key=lambda x:(x["score"],x["name"]))
+    return {"ranked":observed,"scanned":len(observed),"total":len(active),
+            "unavailable":unavailable,
+            "method":"normalized ATR% (65%) + return volatility% (35%) on fresh 1m candles",
+            "warning":"Low volatility is NOT a guarantee of winning trades."}
+
+
+@app.post("/api/stable/scan",dependencies=[Depends(auth)])
+def stable_scan():
+    queued=0
+    for a in market.assets:
+        if a["active"] and not priority.full():
+            priority.put_nowait((a["id"],60))
+            queued+=1
+    return {"queued":queued,"total_active":sum(a["active"] for a in market.assets)}
+
+
 @app.post("/api/ai/{asset_id}",dependencies=[Depends(auth)])
-async def ai_review(asset_id:int):
+async def ai_review(asset_id:int, lang:str='ar'):
+    if lang not in ('ar','en'):
+        raise HTTPException(400,'Unsupported language')
     asset=known(asset_id)
     if not asset:raise HTTPException(404,"Asset not listed by broker")
     if os.getenv("AI_ANALYSIS_ENABLED","0")!="1":
@@ -220,18 +348,19 @@ async def ai_review(asset_id:int):
     opts=[item["analysis"] for item in candidates.values() if item["analysis"]["indicators"]]
     if not opts:
         raise HTTPException(422,"Awaiting valid candles for this asset")
-    cached=ai_cache.get(asset_id)
+    cache_key=(asset_id,lang)
+    cached=ai_cache.get(cache_key)
     if cached and time.time()-cached["at"]<300:
         return cached["report"]
     # AI is only invoked for the selected asset to prevent provider quota
     # exhaustion from auto-scanning the entire market catalogue.
-    chosen,choice_note=await choose_frame(asset["name"],opts)
+    chosen,choice_note=await choose_frame(asset["name"],opts,lang=lang)
     if not chosen:
         raise HTTPException(422,"Insufficient data for AI timeframe selection")
     frame=chosen["timeframe"]
     rows=candidates[frame]["candles"]
     try:
-        report=await explain(asset_id,rows,chosen,timeframe=frame)
+        report=await explain(asset_id,rows,chosen,timeframe=frame,lang=lang)
     except AIUnavailable:
         raise HTTPException(503,"AI provider could not respond")
     response={"timeframe":frame,"signal":chosen["signal"],"direction":chosen["direction"],
@@ -240,5 +369,6 @@ async def ai_review(asset_id:int):
               "provider":report.get("provider"),"model":report.get("model"),
               "choice_summary":(choice_note or {}).get("summary",""),
               "candles":rows,"indicators":chosen["indicators"],"at":time.time()}
-    ai_cache[asset_id]={"at":time.time(),"report":response}
+    response["next_candle"]=chosen.get("next_candle")
+    ai_cache[cache_key]={"at":time.time(),"report":response}
     return response

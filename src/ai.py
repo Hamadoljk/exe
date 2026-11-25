@@ -16,7 +16,7 @@ PROVIDERS = {
 def configured_providers():
     return {p: bool(os.getenv(fields[0], "").strip()) for p, fields in PROVIDERS.items()}
 
-def _prompt(asset_id, candles, technical, timeframe=60):
+def _prompt(asset_id, candles, technical, timeframe=60, lang='ar'):
     safe = []
     for c in candles[-60:]:
         v = {k: round(float(c[k]), 8) for k in ("open", "high", "low", "close")}
@@ -25,13 +25,18 @@ def _prompt(asset_id, candles, technical, timeframe=60):
             raise AIUnavailable('Invalid candles')
         safe.append(v)
     indicators = {k: round(float(v), 6) for k, v in technical.get('indicators', {}).items()}
-    return ("اشرح المؤشرات بالعربية في ثلاث جمل قصيرة، مع التحذير من المخاطر. "
-            "لا تعطِ أوامر تداول أو ضمان نجاح، ولا تغيّر الإشارة الفنية.\n"
+    preface = ("Explain EMA/RSI/MACD and the tentative NEXT candle scenario in concise English. "
+               "State uncertainty clearly, no financial guarantees or trade execution. "
+               if lang=="en" else
+               "اشرح المؤشرات والشمعات والسيناريو المحتمل للشمعة القادمة بالعربية باختصار. "
+               "اذكر عدم اليقين، ولا تعطِ ضمان ربح أو توصية بتنفيذ صفقة. ")
+    return (preface + "\\n"
             + json.dumps({'asset_id': int(asset_id), 'timeframe_seconds': timeframe,
                           'candles': safe, 'signal': technical['signal'],
-                          'indicators': indicators}, ensure_ascii=False))
+                          'indicators': indicators,
+                          'next_candle': technical.get('next_candle')}, ensure_ascii=False))
 
-async def explain(asset_id, candles, technical, selected='auto', client=None, prompt_override=None, timeframe=60):
+async def explain(asset_id, candles, technical, selected='auto', client=None, prompt_override=None, timeframe=60, lang='ar'):
     if os.getenv('AI_ANALYSIS_ENABLED', '0') != '1':
         raise AIUnavailable('AI disabled')
     if selected not in ('auto', *PROVIDERS):
@@ -40,7 +45,7 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
     options = [p for p in PROVIDERS if configured[p]] if selected == 'auto' else [selected]
     if not any(configured.get(p) for p in options):
         raise AIUnavailable('No API key available')
-    prompt = prompt_override or _prompt(asset_id, candles, technical, timeframe=timeframe)
+    prompt = prompt_override or _prompt(asset_id, candles, technical, timeframe=timeframe, lang=lang)
     async def call(c):
         for name in options:
             if not configured[name]:
@@ -80,15 +85,18 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
     async with httpx.AsyncClient(timeout=18, follow_redirects=False) as c:
         return await call(c)
 
-async def choose_frame(asset, options):
+async def choose_frame(asset, options, lang='ar'):
     valid = [x for x in options if x['indicators']]
     if not valid:
         return None, None
     from src.signals import choose_best
     fallback = choose_best(valid)
-    prompt = 'Choose the timeframe with clearest technical evidence. Return JSON only: {"timeframe":60,"summary":"Arabic explanation"}. Do not predict guaranteed returns. Options: ' + json.dumps(valid, ensure_ascii=False)
+    prompt = ('Choose the timeframe with clearest technical evidence, excluding stale and ambiguous results. '
+              'Return JSON only: {"timeframe":60,"summary":"brief explanation"}. '
+              'Answer the summary in '+('English' if lang=='en' else 'Arabic')+'. '
+              'Do not promise successful future trades. Options: ' + json.dumps(valid, ensure_ascii=False))
     try:
-        response = await explain(asset, [], fallback, prompt_override=prompt)
+        response = await explain(0, [], fallback, prompt_override=prompt, lang=lang)
         raw = response['explanation']
         result = json.loads(raw[raw.index('{'):raw.rindex('}')+1])
         chosen = next(x for x in valid if x['timeframe'] == result['timeframe'])

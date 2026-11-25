@@ -20,7 +20,7 @@ Set **Railway Variables** on service `exe`:
 | `GEMINI_API_KEY` | Optional Google Gemini API key |
 | `OPENCODE_API_KEY` | Optional OpenCode Zen API key |
 
-Optional model IDs: `GROQ_MODEL=llama-3.3-70b-versatile`, `GEMINI_MODEL=gemini-2.5-flash`, `OPENCODE_MODEL=deepseek-v4-flash-free`. Provider availability, cost and model identifiers may change. OpenCode means the OpenCode **Zen** API, not the local terminal coding agent.
+Optional model IDs: `GROQ_MODEL=llama-3.3-70b-versatile`, `GEMINI_MODEL=gemini-2.5-flash`, `OPENCODE_MODEL=mimo-v2.5-free`. Provider availability, cost and model identifiers may change. OpenCode means the OpenCode **Zen** API, not the local terminal coding agent.
 
 Generate a Railway domain in service networking. Sign in with HTTP Basic username `admin` and your `DASHBOARD_PASSWORD`.
 

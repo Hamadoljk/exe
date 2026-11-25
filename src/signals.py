@@ -6,15 +6,17 @@ import pandas as pd
 FRAMES = {60: "1 دقيقة", 300: "5 دقائق", 900: "15 دقيقة"}
 
 
-def analyze(rows, now=None, timeframe=60):
+def analyze(rows, now=None, timeframe=60, include_forming=False):
     now = time.time() if now is None else now
     valid = [r for r in rows if isinstance(r, dict) and r.get("time") is not None
-             and r["time"] + timeframe <= now]
+             and (include_forming or r["time"] + timeframe <= now)]
     valid.sort(key=lambda r:r["time"])
     base = {"signal":"WAIT", "direction":"flat", "score":0, "strength":0,
             "timeframe":timeframe, "period_label":FRAMES.get(timeframe,str(timeframe)),
             "regime":"unknown", "trend":"unknown", "volatility":"unknown",
-            "reason":"بيانات غير كافية أو قديمة", "indicators":{}, "samples":len(valid)}
+            "reason":"بيانات غير كافية أو قديمة", "indicators":{}, "samples":len(valid),
+            "next_candle":{"direction":"flat","pattern":"insufficient_data","scenario":"not_available",
+                           "expected_range_pct":None,"last_close":None}}
     if len(valid)<55 or now-valid[-1]["time"] > max(180,3*timeframe):
         return base
     s=pd.Series([float(r["close"]) for r in valid],dtype="float64")
@@ -86,6 +88,7 @@ def analyze(rows, now=None, timeframe=60):
                             "ATR%":round(atr_percent,4),
                             "Volatility%":round(volatility,4)},
                 samples=len(valid))
+    base["next_candle"] = estimate_next_candle(valid, base)
     return base
 
 
@@ -99,3 +102,70 @@ def choose_best(options):
         x.get("strength",0),
         x.get("score",0),
         -x.get("timeframe",60)))
+
+
+def estimate_next_candle(rows, technical):
+    """Directional *scenario* for the next candle, NOT a guaranteed forecast.
+    
+    Uses only completed OHLC candles, common reversal patterns, and ATR.
+    No calibrated probabilities or price promises.
+    """
+    blank={"direction":"flat","pattern":"insufficient_data","scenario":"not_available",
+           "expected_range_pct":None,"last_close":None,"evidence":[]}
+    if len(rows)<30 or not technical.get("indicators"):
+        return blank
+    a,b=rows[-2],rows[-1]
+    try:
+        o,h,l,c=(float(b[k]) for k in ("open","high","low","close"))
+        prev_o,prev_c=float(a["open"]),float(a["close"])
+        body=abs(c-o)
+        span=max(h-l,1e-12)
+        upper=h-max(o,c)
+        lower=min(o,c)-l
+        pattern="no_clear_pattern"
+        if body/span<.12:
+            pattern="doji"
+        elif lower>body*2.2 and upper<body*.7:
+            pattern="hammer"
+        elif upper>body*2.2 and lower<body*.7:
+            pattern="shooting_star"
+        elif c>o and prev_c<prev_o and o<=prev_c and c>=prev_o:
+            pattern="bullish_engulfing"
+        elif c<o and prev_c>prev_o and o>=prev_c and c<=prev_o:
+            pattern="bearish_engulfing"
+        elif c>o:
+            pattern="bullish_body"
+        else:
+            pattern="bearish_body"
+        score=0
+        trend=technical.get("trend")
+        if trend=="up": score+=2
+        if trend=="down": score-=2
+        score += 1 if c>o else -1 if c<o else 0
+        score += 1 if pattern in ("hammer","bullish_engulfing") else -1 if pattern in ("shooting_star","bearish_engulfing") else 0
+        if technical.get("regime") in ("quiet","ranging"):
+            score=0
+        direction="up" if score>=3 else "down" if score<=-3 else "flat"
+        atr_pct=technical["indicators"].get("ATR%")
+        return {"direction":direction,"pattern":pattern,
+                "scenario":"bullish_continuation" if direction=="up" else
+                           "bearish_continuation" if direction=="down" else "uncertain",
+                "expected_range_pct":round(float(atr_pct),4) if atr_pct is not None else None,
+                "last_close":c,
+                "evidence":[technical.get("regime","unknown"),trend or "unknown",pattern]}
+    except (ValueError,TypeError,KeyError,OverflowError):
+        return blank
+
+
+def stability_metric(technical):
+    """Lower volatility in percent units means comparatively calmer market.
+    This is NOT a trading signal or a win probability.
+    """
+    indicators=technical.get("indicators",{})
+    if not indicators:
+        return None
+    atr=indicators.get("ATR%")
+    vol=indicators.get("Volatility%")
+    if not all(isinstance(x,(int,float)) and math.isfinite(x) and x>=0 for x in (atr,vol)):
+        return None
+    return round(0.65*float(atr)+0.35*float(vol),6)

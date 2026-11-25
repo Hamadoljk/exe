@@ -1,0 +1,1 @@
+{"deploy":{"healthcheckPath":"/health","restartPolicyType":"ON_FAILURE"}}

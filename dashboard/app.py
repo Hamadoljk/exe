@@ -47,6 +47,14 @@ def known(asset_id):
 def public_result(asset_id):
     value=results.get(asset_id)
     if not value:
+        # Chart availability is independent of indicator warm-up.
+        cached=frame_cache.get(asset_id,{})
+        for tf in (60,300,900):
+            item=cached.get(tf)
+            if item and item.get("candles"):
+                value={**item["analysis"],"timeframe":tf,"candles":item["candles"],"at":item["at"],"frames":[],"ai":None}
+                break
+    if not value:
         return {"signal":"WAIT","direction":"flat","reason":"بانتظار وصول بيانات الشموع",
                 "candles":[],"indicators":{},"timeframe":None,"regime":"unknown",
                 "trend":"unknown","volatility":"unknown","strength":0,"frames":[],"ai":None}
@@ -88,6 +96,8 @@ async def update_one(asset_id,frame):
         cache[frame]={"analysis":analysis,"candles":rows,"at":time.time()}
         opts=[analyze(v["candles"],timeframe=k) for k,v in cache.items()]
         best=choose_best(opts)
+        if not best and rows and asset_id not in results:
+            results[asset_id]={**analysis,"asset":a,"at":time.time(),"candles":rows,"frames":[],"ai":None}
         if best:
             item=cache[best["timeframe"]]
             results[asset_id]={**best,"asset":a,"at":item["at"],
@@ -419,7 +429,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"5.0-studio","signals_enabled":False}
+    return {"version":"6.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -496,3 +506,37 @@ async def studio(asset_id:int,request:Request):
             return {"frames":frames,"explanation":answer["explanation"],"provider":answer["provider"],"model":answer["model"],"validated":False}
         except AIUnavailable:
             return {"frames":frames,"explanation":None,"provider":None,"model":None,"error":"ai_unavailable","validated":False}
+
+
+def first_open_assets(assets,limit=16):
+    """Keep actual broker order, not payout or speculative probability."""
+    return [a for a in assets if a.get("active")][:limit]
+
+@app.get("/api/watchlist",dependencies=[Depends(auth)])
+def watchlist():
+    chosen=first_open_assets(market.assets) if market.status=="connected" else []
+    return {"ids":[a["id"] for a in chosen],"total_open":sum(bool(a.get("active")) for a in market.assets),
+            "source":"broker_available","limit":16}
+
+@app.get("/api/chart/{asset_id}",dependencies=[Depends(auth)])
+async def chart_history(asset_id:int):
+    a=known(asset_id)
+    if not a:raise HTTPException(404,"Market unknown")
+    current=public_result(asset_id)
+    rows=current.get("candles") or []
+    if rows:
+        return {"asset_id":asset_id,"candles":rows,"timeframe":current.get("timeframe") or 60,
+                "indicators":current.get("indicators") or {},"trend":current.get("trend","unknown"),
+                "stale":current.get("stale",True),"state":"cached"}
+    if not a["active"] or market.status!="connected":
+        return {"asset_id":asset_id,"candles":[],"state":"unavailable","stale":True}
+    try:
+        rows=await asyncio.wait_for(market.candles(asset_id,60),timeout=14)
+    except asyncio.CancelledError:raise
+    except Exception:
+        return {"asset_id":asset_id,"candles":[],"state":"loading","stale":True}
+    q=analyze(rows,timeframe=60)
+    if rows:
+        frame_cache.setdefault(asset_id,{})[60]={"analysis":q,"candles":rows,"at":time.time()}
+    return {"asset_id":asset_id,"candles":rows,"timeframe":60,"indicators":q["indicators"],
+            "trend":q["trend"],"stale":not bool(q["indicators"]),"state":"ready" if rows else "loading"}

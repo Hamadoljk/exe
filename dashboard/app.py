@@ -481,7 +481,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"12.0-gpt-studio","signals_enabled":False}
+    return {"version":"13.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -538,6 +538,92 @@ def descriptive(rows,tf):
             "range_high":high,"range_low":low,
             "pattern":q.get("next_candle",{}).get("pattern"),
             "close":closed[-1]["close"]}
+
+def cached_studio_frames(asset_id):
+    raw={}
+    for tf in (5,60,300,900):
+        item=frame_cache.get(asset_id,{}).get(tf)
+        if item and item.get("candles"):
+            raw[tf]=list(item["candles"])
+            continue
+        cached=market.cache.get((asset_id,tf))
+        raw[tf]=list(cached[1]) if cached and cached[1] else []
+    snap=chart_snapshot(asset_id)
+    if snap and snap.get("candles"):
+        tf=int(snap.get("timeframe") or 60)
+        if tf in (5,60,300,900) and not raw.get(tf):
+            raw[tf]=list(snap["candles"])
+    now=time.time()
+    for target,source in ((15,5),(30,5),(120,60),(180,60),(600,60)):
+        raw[target]=aggregate(raw.get(source,[]),source,target,now)
+    frames=[]
+    for tf in DESK_FRAMES:
+        rows=raw.get(tf,[])
+        item=descriptive(rows,tf)
+        if item["status"]=="available":
+            closed=[r for r in rows if r["time"]+tf<=now]
+            item["recent_ohlc"]=[[r[k] for k in ("time","open","high","low","close")] for r in closed[-16:]]
+        frames.append(item)
+    return frames
+
+@app.get("/api/studio-snapshot/{asset_id}",dependencies=[Depends(auth)])
+def studio_snapshot(asset_id:int, lang:str="ar"):
+    asset=known(asset_id)
+    if not asset or not asset["active"]:
+        raise HTTPException(404,"Market unavailable")
+    if lang not in ("ar","en"):
+        raise HTTPException(400,"Invalid language")
+    frames=cached_studio_frames(asset_id)
+    available={x["frame"]:x for x in frames if x["status"]=="available"}
+    fallback,summary=technical_fallback(available,lang)
+    if fallback:
+        fallback.pop("recent_ohlc",None)
+    return {"chosen":fallback,"checked":len(frames),"usable":len(available),
+            "explanation":summary,"source":"technical_cache","validated":False}
+
+@app.post("/api/studio-ai/{asset_id}",dependencies=[Depends(auth)])
+async def studio_ai(asset_id:int,request:Request):
+    import json
+    asset=known(asset_id)
+    if not asset or not asset["active"]:
+        raise HTTPException(404,"Market unavailable")
+    body=await request.json()
+    lang=body.get("lang","ar");provider=body.get("provider","auto")
+    prefs=str(body.get("preferences",""))[:1000]
+    if lang not in ("ar","en") or provider not in ("auto",*PROVIDERS):
+        raise HTTPException(400,"Invalid settings")
+    frames=cached_studio_frames(asset_id)
+    available={x["frame"]:x for x in frames if x["status"]=="available"}
+    if not available:
+        return {"error":"no_data","chosen":None,"checked":len(frames),"usable":0,"validated":False}
+    data={"market":asset["name"],"frames":frames,"preferences":prefs}
+    prompt=("You are a historical market research assistant. Answer in "+("Arabic" if lang=="ar" else "English")+
+            ". Compare ONLY the available completed-candle evidence. Select exactly ONE descriptive chart interval. "
+            "Do not give trade instructions, expiry, guaranteed result or win probability. "
+            "Return strict JSON only: {\"frame\":60,\"summary\":\"brief explanation\"}. Data JSON: "+
+            json.dumps(data,ensure_ascii=False))
+    try:
+        answer=await asyncio.wait_for(
+            explain(asset_id,[],{"signal":"WAIT"},selected=provider,prompt_override=prompt,lang=lang),
+            timeout=9)
+        try:
+            tf,summary=parse_selection(answer["explanation"],available)
+        except (ValueError,TypeError,KeyError):
+            fallback,summary=technical_fallback(available,lang)
+            if fallback:fallback.pop("recent_ohlc",None)
+            return {"chosen":fallback,"checked":len(frames),"usable":len(available),
+                    "explanation":summary,"provider":answer.get("provider"),"model":answer.get("model"),
+                    "error":"invalid_ai_response","validated":False}
+        chosen=dict(available[tf]);chosen.pop("recent_ohlc",None)
+        return {"chosen":chosen,"checked":len(frames),"usable":len(available),
+                "explanation":summary,"provider":answer["provider"],"model":answer["model"],
+                "validated":False}
+    except (AIUnavailable,asyncio.TimeoutError):
+        fallback,summary=technical_fallback(available,lang)
+        if fallback:fallback.pop("recent_ohlc",None)
+        return {"chosen":fallback,"checked":len(frames),"usable":len(available),
+                "explanation":summary,"provider":None,"model":None,"error":"ai_unavailable",
+                "diagnostics":provider_diagnostics(),"validated":False}
 
 @app.post("/api/studio/{asset_id}",dependencies=[Depends(auth)])
 async def studio(asset_id:int,request:Request):
@@ -605,7 +691,7 @@ async def studio(asset_id:int,request:Request):
     try:
         answer=await asyncio.wait_for(
             explain(asset_id,[],{"signal":"WAIT"},selected=provider,prompt_override=prompt,lang=lang),
-            timeout=24)
+            timeout=9)
         if mode=="review":
             try:
                 tf,summary=parse_selection(answer["explanation"],available)

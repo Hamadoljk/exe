@@ -632,7 +632,10 @@ async def studio_ai(asset_id:int,request:Request):
         raise HTTPException(400,"Invalid settings")
     frames=cached_studio_frames(asset_id)
     if not frames:
-        return {"error":"warming","chosen":None,"checked":0,"usable":0,"validated":False}
+        try:
+            frames=await asyncio.wait_for(asyncio.to_thread(publish_studio_cache,asset_id),timeout=1.2)
+        except asyncio.TimeoutError:
+            return {"error":"warming","chosen":None,"checked":0,"usable":0,"validated":False}
     available={x["frame"]:x for x in frames if x["status"]=="available"}
     if not available:
         return {"error":"no_data","chosen":None,"checked":len(frames),"usable":0,"validated":False}

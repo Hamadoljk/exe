@@ -140,6 +140,12 @@ async def live_worker():
                         if rows:
                             frame_cache.setdefault(selected,{})[60]={"analysis":analyze(rows,timeframe=60),"candles":rows,"at":time.time()}
                             log.info("EO selected chart asset=%d candles=%d",selected,len(rows))
+                        try:
+                            short=await asyncio.wait_for(market.candles(selected,5),timeout=7)
+                            if short:
+                                frame_cache.setdefault(selected,{})[5]={"analysis":analyze(short,timeframe=5),"candles":short,"at":time.time()}
+                        except Exception:
+                            pass
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
@@ -458,7 +464,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"9.0-gpt-studio","signals_enabled":False}
+    return {"version":"10.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -518,12 +524,13 @@ def descriptive(rows,tf):
 
 @app.post("/api/studio/{asset_id}",dependencies=[Depends(auth)])
 async def studio(asset_id:int,request:Request):
-    global desk_last
     import json
-    if not known(asset_id) or not known(asset_id)["active"]:
+    asset=known(asset_id)
+    if not asset or not asset["active"]:
         raise HTTPException(404,"Market unavailable")
     body=await request.json()
-    if not isinstance(body,dict):raise HTTPException(400,"Invalid request")
+    if not isinstance(body,dict):
+        raise HTTPException(400,"Invalid request")
     lang=body.get("lang","ar")
     provider=body.get("provider","auto")
     mode=body.get("mode","review")
@@ -531,73 +538,82 @@ async def studio(asset_id:int,request:Request):
     prefs=str(body.get("preferences",""))[:1000]
     if lang not in ("ar","en") or provider not in ("auto",*PROVIDERS) or mode not in ("review","chat"):
         raise HTTPException(400,"Invalid settings")
-    lock=chat_lock if mode=="chat" else desk_lock
-    if lock.locked():
-        return {"error":"busy","explanation":None,"validated":False}
-    async with lock:
-        frames=[]
+
+    # IMPORTANT: do not perform broker network requests here.
+    # A review must never hold the market websocket lock or block the next market.
+    raw={}
+    for tf in (5,60,300,900):
+        item=frame_cache.get(asset_id,{}).get(tf)
+        if item and item.get("candles"):
+            raw[tf]=list(item["candles"])
+            continue
+        cached=market.cache.get((asset_id,tf))
+        raw[tf]=list(cached[1]) if cached and cached[1] else []
+
+    snap=chart_snapshot(asset_id)
+    if snap and snap.get("candles"):
+        tf=int(snap.get("timeframe") or 60)
+        if tf in (5,60,300,900) and not raw.get(tf):
+            raw[tf]=list(snap["candles"])
+
+    now=time.time()
+    for target,source in ((15,5),(30,5),(120,60),(180,60),(600,60)):
+        raw[target]=aggregate(raw.get(source,[]),source,target,now)
+
+    frames=[]
+    for tf in DESK_FRAMES:
+        rows=raw.get(tf,[])
+        item=descriptive(rows,tf)
+        if item["status"]=="available":
+            closed=[r for r in rows if r["time"]+tf<=now]
+            item["recent_ohlc"]=[[r[k] for k in ("time","open","high","low","close")] for r in closed[-16:]]
+        frames.append(item)
+
+    available={x["frame"]:x for x in frames if x["status"]=="available"}
+    if mode=="review" and not available:
+        return {"chosen":None,"checked":len(frames),"usable":0,"explanation":None,
+                "error":"no_data","validated":False}
+
+    data={"market":asset["name"],"frames":frames,"mode":mode,
+          "question":question,"preferences":prefs}
+    prompt=("You are a historical market research assistant. Answer in "+("Arabic" if lang=="ar" else "English")+
+            ". Compare available completed candle evidence, trend, volatility, recent range and conflicts. "
+            "Do not give entry/exit direction, trade expiry, guaranteed results, or win probability. "
+            "User preferences customize presentation only. Data JSON: "+json.dumps(data,ensure_ascii=False))
+    if mode=="review":
+        prompt+=(" Select exactly ONE available chart interval for descriptive analysis, not a trade duration. "
+                 "Return strict JSON only: {\"frame\":60,\"summary\":\"brief explanation of the selected interval, trend, volatility, levels and why it is informative\"}. "
+                 "Only use a frame marked available. Do not list all intervals.")
+
+    try:
+        answer=await asyncio.wait_for(
+            explain(asset_id,[],{"signal":"WAIT"},selected=provider,prompt_override=prompt,lang=lang),
+            timeout=24)
         if mode=="review":
-            raw={}
-            # Only four broker-native periods requested; derive others from exact
-            # contiguous closed sub-bars. Unsupported or missing periods are not invented.
-            for tf in (60,5,300,900):
-                try:
-                    raw[tf]=await asyncio.wait_for(market.candles(asset_id,tf),timeout=12)
-                    if raw[tf]:
-                        q=analyze(raw[tf],timeframe=tf)
-                        frame_cache.setdefault(asset_id,{})[tf]={"analysis":q,"candles":raw[tf],"at":time.time()}
-                except asyncio.CancelledError:raise
-                except Exception:raw[tf]=[]
-                await asyncio.sleep(.15)
-            now=time.time()
-            for target,source in ((15,5),(30,5),(120,60),(180,60),(600,60)):
-                raw[target]=aggregate(raw.get(source,[]),source,target,now)
-            for tf in DESK_FRAMES:
-                rows=raw.get(tf,[])
-                item=descriptive(rows,tf)
-                if item["status"]=="available":
-                    closed=[r for r in rows if r["time"]+tf<=now]
-                    item["recent_ohlc"]=[[r[k] for k in ("time","open","high","low","close")] for r in closed[-16:]]
-                frames.append(item)
-        else:
-            for tf in DESK_FRAMES:
-                item=frame_cache.get(asset_id,{}).get(tf)
-                if item:
-                    frames.append(descriptive(item["candles"],tf))
-            if not frames:
-                snap=chart_snapshot(asset_id)
-                if snap and snap.get("candles"):
-                    frames.append(descriptive(snap["candles"],snap.get("timeframe") or 60))
-        data={"market":known(asset_id)["name"],"frames":frames,"mode":mode,
-              "question":question,"preferences":prefs}
-        available={x["frame"]:x for x in frames if x["status"]=="available"}
-        if mode=="review" and not available:
-            return {"chosen":None,"checked":len(frames),"usable":0,"explanation":None,"error":"no_data","validated":False}
-        prompt=("You are a historical market research assistant. Answer in "+("Arabic" if lang=="ar" else "English")+
-                ". Compare available completed candle evidence, trend, volatility, recent range and conflicts. "
-                "Do not give entry/exit direction, trade expiry, guaranteed results, or win probability. "
-                "User preferences customize presentation only. Data JSON: "+json.dumps(data,ensure_ascii=False))
-        if mode=="review":
-            prompt+=(" Select exactly ONE available chart interval for descriptive analysis, not a trade duration. "
-                     "Return strict JSON only: {\"frame\":60,\"summary\":\"brief explanation of the selected interval, trend, volatility, levels and why it is informative\"}. "
-                     "Only use a frame marked available. Do not list all intervals.")
-        try:
-            answer=await explain(asset_id,[],{"signal":"WAIT"},selected=provider,prompt_override=prompt,lang=lang)
-            if mode=="review":
-                try:
-                    tf,summary=parse_selection(answer["explanation"],available)
-                except (ValueError,TypeError,KeyError):
-                    return {"chosen":None,"checked":len(frames),"usable":len(available),"explanation":None,"error":"invalid_ai_response","validated":False}
-                chosen=dict(available[tf]);chosen.pop("recent_ohlc",None)
-                return {"chosen":chosen,"checked":len(frames),"usable":len(available),"explanation":summary,
-                        "provider":answer["provider"],"model":answer["model"],"validated":False}
-            return {"explanation":answer["explanation"],"provider":answer["provider"],"model":answer["model"],"validated":False}
-        except AIUnavailable:
-            fallback,summary=technical_fallback(available,lang)
-            if fallback:
-                fallback.pop("recent_ohlc",None)
-            return {"chosen":fallback,"checked":len(frames),"usable":len(available),"explanation":summary,
-                    "provider":None,"model":None,"error":"ai_unavailable","diagnostics":provider_diagnostics(),"validated":False}
+            try:
+                tf,summary=parse_selection(answer["explanation"],available)
+            except (ValueError,TypeError,KeyError):
+                fallback,summary=technical_fallback(available,lang)
+                if fallback:
+                    fallback.pop("recent_ohlc",None)
+                return {"chosen":fallback,"checked":len(frames),"usable":len(available),
+                        "explanation":summary,"provider":answer.get("provider"),
+                        "model":answer.get("model"),"error":"invalid_ai_response","validated":False}
+            chosen=dict(available[tf]);chosen.pop("recent_ohlc",None)
+            return {"chosen":chosen,"checked":len(frames),"usable":len(available),
+                    "explanation":summary,"provider":answer["provider"],"model":answer["model"],
+                    "validated":False}
+        return {"explanation":answer["explanation"],"provider":answer["provider"],
+                "model":answer["model"],"validated":False}
+    except (AIUnavailable,asyncio.TimeoutError):
+        fallback,summary=technical_fallback(available,lang)
+        if fallback:
+            fallback.pop("recent_ohlc",None)
+        return {"chosen":fallback if mode=="review" else None,
+                "checked":len(frames),"usable":len(available),
+                "explanation":summary if mode=="review" else None,
+                "provider":None,"model":None,"error":"ai_unavailable",
+                "diagnostics":provider_diagnostics(),"validated":False}
 
 
 def first_open_assets(assets,limit=16):

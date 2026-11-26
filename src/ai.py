@@ -76,6 +76,9 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
                 continue
             keyvar, modelvar, default = PROVIDERS[name]
             model = os.getenv(modelvar, default).strip() or default
+            if name=="groq" and model in ("llama-3.3-70b-versatile","llama-3.1-8b-instant"):
+                record_status(name,"deprecated_model")
+                continue
             if name=="opencode" and model.lower().endswith("-free"):
                 record_status(name,"external_free_unsupported")
                 continue

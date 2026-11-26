@@ -160,8 +160,16 @@ class Market:
                 await self.close()
 
     async def candles(self, asset_id, timeframe=60):
-        if timeframe not in (5,60,300,900,1800,3600,14400,86400): raise ValueError("Unsupported timeframe")
-        async with self.lock:
+        if timeframe not in (5,60,300,900,1800,3600,14400,86400):
+            raise ValueError("Unsupported timeframe")
+        try:
+            await asyncio.wait_for(self.lock.acquire(),timeout=2.5)
+        except asyncio.TimeoutError:
+            cached=self.cache.get((asset_id,timeframe))
+            if cached:
+                return cached[1]
+            raise TimeoutError("Market connection busy")
+        try:
             if not self.client or not self.client.client.connected or not self.assets:
                 raise RuntimeError("Market feed is offline")
             if asset_id not in {a["id"] for a in self.assets if a["active"]}:
@@ -210,6 +218,8 @@ class Market:
             if store.get("candles"):store["candles"]=store["candles"][-(900 if timeframe==5 else 240):]
             self.cache[key]=(time.monotonic(),rows)
             return rows
+        finally:
+            self.lock.release()
 
 
     async def watch_asset(self, asset_id: int):

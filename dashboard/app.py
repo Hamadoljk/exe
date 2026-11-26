@@ -84,32 +84,29 @@ async def update_one(asset_id,frame):
     a=known(asset_id)
     if not a or not a["active"]:
         return
-    async with scan_lock:
-        scan_state.update(asset=asset_id,timeframe=frame)
-        rows=await market.candles(asset_id,frame)
-        analysis=analyze(rows,timeframe=frame)
-        try:
-            await asyncio.to_thread(journal.observe,asset_id,frame,rows,analysis,a.get('profit'))
-        except Exception as exc:
-            log.warning('Research journal unavailable: %s',type(exc).__name__)
-        cache=frame_cache.setdefault(asset_id,{})
-        cache[frame]={"analysis":analysis,"candles":rows,"at":time.time()}
-        opts=[analyze(v["candles"],timeframe=k) for k,v in cache.items()]
-        best=choose_best(opts)
-        if not best and rows and asset_id not in results:
-            results[asset_id]={**analysis,"asset":a,"at":time.time(),"candles":rows,"frames":[],"ai":None}
-        if best:
-            item=cache[best["timeframe"]]
-            results[asset_id]={**best,"asset":a,"at":item["at"],
-                "candles":item["candles"],"frames":[{
-                    "timeframe":x["timeframe"],"signal":x["signal"],
-                    "strength":x["strength"],"regime":x["regime"],
-                    "trend":x["trend"]} for x in opts],
-                "ai":None}
-            scan_errors.pop(asset_id,None)
-            scan_state["last_scan"]=time.time()
-            if len(results) in (1, 5, 10, 20, 40, 60, 80, 100, 120):
-                log.info("EO scan progress: completed_assets=%d total_active=%d tf=%d last_candle_count=%d",len(results),sum(a["active"] for a in market.assets),frame,len(rows))
+    scan_state.update(asset=asset_id,timeframe=frame)
+    rows=await asyncio.wait_for(market.candles(asset_id,frame),timeout=5)
+    analysis=analyze(rows,timeframe=frame)
+    try:
+        await asyncio.to_thread(journal.observe,asset_id,frame,rows,analysis,a.get('profit'))
+    except Exception as exc:
+        log.warning('Research journal unavailable: %s',type(exc).__name__)
+    cache=frame_cache.setdefault(asset_id,{})
+    cache[frame]={"analysis":analysis,"candles":rows,"at":time.time()}
+    opts=[analyze(v["candles"],timeframe=k) for k,v in cache.items()]
+    best=choose_best(opts)
+    if not best and rows and asset_id not in results:
+        results[asset_id]={**analysis,"asset":a,"at":time.time(),"candles":rows,"frames":[],"ai":None}
+    if best:
+        item=cache[best["timeframe"]]
+        results[asset_id]={**best,"asset":a,"at":item["at"],
+            "candles":item["candles"],"frames":[{
+                "timeframe":x["timeframe"],"signal":x["signal"],
+                "strength":x["strength"],"regime":x["regime"],
+                "trend":x["trend"]} for x in opts],"ai":None}
+        scan_errors.pop(asset_id,None)
+        scan_state["last_scan"]=time.time()
+
 
 async def live_worker():
     """Track one market from the websocket without network polling every 2s.
@@ -119,6 +116,7 @@ async def live_worker():
     any candle updates and without generating 2s * total-markets requests.
     """
     last_fallback=0
+    last_short=0
     last_watched=None
     while True:
         try:
@@ -132,7 +130,7 @@ async def live_worker():
                     await market.watch_asset(selected)
                     if market.watched_asset!=selected:
                         continue
-                if time.monotonic()-last_fallback>8:
+                if time.monotonic()-last_fallback>6:
                     last_fallback=time.monotonic()
                     try:
                         # Retrieve and publish raw candles before indicator/journal work.
@@ -140,12 +138,14 @@ async def live_worker():
                         if rows:
                             frame_cache.setdefault(selected,{})[60]={"analysis":analyze(rows,timeframe=60),"candles":rows,"at":time.time()}
                             log.info("EO selected chart asset=%d candles=%d",selected,len(rows))
-                        try:
-                            short=await asyncio.wait_for(market.candles(selected,5),timeout=7)
-                            if short:
-                                frame_cache.setdefault(selected,{})[5]={"analysis":analyze(short,timeframe=5),"candles":short,"at":time.time()}
-                        except Exception:
-                            pass
+                        if time.monotonic()-last_short>30:
+                            last_short=time.monotonic()
+                            try:
+                                short=await asyncio.wait_for(market.candles(selected,5),timeout=5)
+                                if short:
+                                    frame_cache.setdefault(selected,{})[5]={"analysis":analyze(short,timeframe=5),"candles":short,"at":time.time()}
+                            except Exception:
+                                pass
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
@@ -163,40 +163,52 @@ async def maintain():
         await asyncio.sleep(35)
 
 async def scanner():
-    # Give all available assets a 1m scan quickly; then 5m and 15m,
-    # periodically cycling rather than processing a single asset forever.
+    """Light background warm-up.
+
+    Only the first 16 open broker markets are refreshed in the background.
+    The currently watched market always has priority. No 5m/15m sweep over all
+    67+ markets, which previously saturated the single EO websocket.
+    """
+    cursor=0
     while True:
         if market.status!="connected":
-            await asyncio.sleep(3)
+            await asyncio.sleep(2)
             continue
-        snapshot=[a["id"] for a in list(market.assets) if a["active"]]
-        if not snapshot:
-            await asyncio.sleep(6)
+        open_assets=[a["id"] for a in market.assets if a["active"]][:16]
+        watched=market.watched_asset
+        targets=([watched] if watched in open_assets or watched is not None else [])+open_assets
+        seen=[]
+        for x in targets:
+            if x is not None and x not in seen:seen.append(x)
+        if not seen:
+            await asyncio.sleep(4)
             continue
-        for frame in FRAMES:
-            for asset_id in snapshot:
-                if market.status!="connected":
-                    break
-                tasks=[(asset_id,frame)]
+
+        # Drain explicit requests first, but process at most one per cycle.
+        try:
+            requested=priority.get_nowait()
+            priority.task_done()
+            rid,rtf=requested
+            if rid==watched or rid in open_assets:
                 try:
-                    request=priority.get_nowait()
-                    if request not in tasks:
-                        tasks.insert(0,request)
-                    priority.task_done()
-                except asyncio.QueueEmpty:
+                    await asyncio.wait_for(update_one(rid,rtf),timeout=6)
+                except Exception:
                     pass
-                for a,tf in tasks:
-                    try:
-                        await update_one(a,tf)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        scan_errors[a]=type(exc).__name__
-                        # Avoid including remote response/token in logs.
-                        log.warning("EO candle request failed: asset=%s tf=%s type=%s",a,tf,type(exc).__name__)
-                await asyncio.sleep(.25)
-            log.info("EO timeframe pass complete: frame=%d observed_assets=%d active_assets=%d",frame,sum(frame in frame_cache.get(x,{}) for x in snapshot),len(snapshot))
-        await asyncio.sleep(12)
+        except asyncio.QueueEmpty:
+            pass
+
+        asset_id=seen[cursor%len(seen)]
+        cursor+=1
+        if asset_id==watched:
+            await asyncio.sleep(.35)
+            continue
+        try:
+            await asyncio.wait_for(update_one(asset_id,60),timeout=6)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            scan_errors[asset_id]=type(exc).__name__
+        await asyncio.sleep(1.2)
 
 @asynccontextmanager
 async def lifespan(app):
@@ -321,13 +333,18 @@ def validation(asset_id:int):
 
 @app.post("/api/scan/{asset_id}",dependencies=[Depends(auth)])
 async def enqueue(asset_id:int):
-    if not known(asset_id):
-        raise HTTPException(404,"Asset not listed by broker")
-    for frame in FRAMES:
-        if priority.full():
+    a=known(asset_id)
+    if not a or not a["active"]:
+        raise HTTPException(404,"Asset unavailable")
+    market.watched_asset=asset_id
+    while not priority.empty():
+        try:
+            priority.get_nowait();priority.task_done()
+        except asyncio.QueueEmpty:
             break
-        priority.put_nowait((asset_id,frame))
-    return {"queued":True}
+    if not priority.full():
+        priority.put_nowait((asset_id,60))
+    return {"queued":True,"asset_id":asset_id}
 
 @app.post("/api/watch/{asset_id}",dependencies=[Depends(auth)])
 async def watch(asset_id:int):
@@ -406,11 +423,10 @@ def stable():
 @app.post("/api/stable/scan",dependencies=[Depends(auth)])
 def stable_scan():
     queued=0
-    for a in market.assets:
-        if a["active"] and not priority.full():
-            priority.put_nowait((a["id"],60))
-            queued+=1
-    return {"queued":queued,"total_active":sum(a["active"] for a in market.assets)}
+    for a in [x for x in market.assets if x["active"]][:16]:
+        if not priority.full():
+            priority.put_nowait((a["id"],60));queued+=1
+    return {"queued":queued,"total_active":sum(a["active"] for a in market.assets),"scope":"first_16"}
 
 
 @app.post("/api/ai/{asset_id}",dependencies=[Depends(auth)])
@@ -465,7 +481,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"11.0-gpt-studio","signals_enabled":False}
+    return {"version":"12.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.

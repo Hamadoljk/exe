@@ -7,7 +7,7 @@ from dashboard.app import app, descriptive, DESK_FRAMES
 
 class StudioTests(unittest.TestCase):
     def test_all_documented_intervals(self):
-        self.assertEqual(DESK_FRAMES,(5,60,300,900,1800,3600,14400,86400))
+        self.assertEqual(DESK_FRAMES,(5,15,30,60,120,180,300,600,900))
         self.assertEqual(descriptive([],5)["status"],"insufficient")
     def test_closed_candles_only(self):
         now=int(time.time()//5)*5

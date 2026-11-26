@@ -179,7 +179,7 @@ class Market:
             ws.pending_responses[ns]=future
             end=int(time.time())
             payload={"action":"assetHistoryCandles",
-                     "message":{"assetid":asset_id,"periods":[[end-timeframe*100,end]],
+                     "message":{"assetid":asset_id,"periods":[[end-timeframe*(420 if timeframe==5 else 100),end]],
                                 "timeframes":[timeframe]},
                      "ns":ns,"token":self.client.token}
             try:
@@ -204,7 +204,10 @@ class Market:
                         rows.append({"time":int(t.timestamp()),**v})
                 except (ValueError,TypeError,KeyError):
                     continue
-            rows=sorted({r["time"]:r for r in rows}.values(),key=lambda r:r["time"])[-120:]
+            rows=sorted({r["time"]:r for r in rows}.values(),key=lambda r:r["time"])[-(450 if timeframe==5 else 120):]
+            # Limit upstream cache growth; keep enough actual 5s bars for aggregation.
+            store=self.client.candle_cache.get(asset_id,{}).get(timeframe,{})
+            if store.get("candles"):store["candles"]=store["candles"][-(900 if timeframe==5 else 240):]
             self.cache[key]=(time.monotonic(),rows)
             return rows
 

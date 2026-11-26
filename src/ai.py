@@ -3,6 +3,17 @@ import os
 import json
 import math
 import httpx
+import logging
+import time
+
+log=logging.getLogger("uvicorn.error")
+_diagnostics={}
+def provider_diagnostics():
+    return {p:dict(v) for p,v in _diagnostics.items()}
+
+def record_status(provider,status):
+    _diagnostics[provider]={"status":status,"at":time.time()}
+    log.info("AI provider=%s status=%s",provider,status)
 
 class AIUnavailable(Exception):
     pass
@@ -40,6 +51,7 @@ def _prompt(asset_id, candles, technical, timeframe=60, lang='ar'):
 
 async def explain(asset_id, candles, technical, selected='auto', client=None, prompt_override=None, timeframe=60, lang='ar'):
     if os.getenv('AI_ANALYSIS_ENABLED', '0') != '1':
+        for p in PROVIDERS:record_status(p,'disabled')
         raise AIUnavailable('AI disabled')
     if selected not in ('auto', *PROVIDERS):
         raise AIUnavailable('Invalid provider')
@@ -51,9 +63,10 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
     async def call(c):
         for name in options:
             if not configured[name]:
+                record_status(name,'missing_key')
                 continue
             keyvar, modelvar, default = PROVIDERS[name]
-            model = os.getenv(modelvar, default)
+            model = os.getenv(modelvar, default).strip() or default
             try:
                 if name == 'gemini':
                     r = await c.post(
@@ -75,12 +88,20 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
                     r.raise_for_status()
                     answer = r.json()['choices'][0]['message']['content']
                 if not isinstance(answer, str) or not answer.strip():
+                    record_status(name,'empty_response')
                     continue
+                record_status(name,'ok')
                 return {'provider': name, 'model': model,
                         'explanation': answer.strip()[:3000],
                         'technical_signal': technical['signal']}
-            except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-                continue
+            except httpx.HTTPStatusError as exc:
+                record_status(name,"http_"+str(exc.response.status_code))
+            except httpx.TimeoutException:
+                record_status(name,"timeout")
+            except httpx.HTTPError:
+                record_status(name,"network_error")
+            except (ValueError, TypeError, KeyError, IndexError):
+                record_status(name,"invalid_response")
         raise AIUnavailable('AI providers unavailable: check keys, models and quota')
     if client is not None:
         return await call(client)

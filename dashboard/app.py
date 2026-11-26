@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from src.ai import AIUnavailable, PROVIDERS, choose_frame, configured_providers, explain
+from src.ai import AIUnavailable, PROVIDERS, choose_frame, configured_providers, explain, provider_diagnostics
 from src.market import Market, PREFERRED
 from src.signals import analyze, choose_best, stability_metric, evaluate_historical_signals
 
@@ -130,10 +130,16 @@ async def live_worker():
             if selected is not None and market.status=="connected":
                 if market.subscribed_asset!=selected:
                     await market.watch_asset(selected)
+                    if market.watched_asset!=selected:
+                        continue
                 if time.monotonic()-last_fallback>8:
                     last_fallback=time.monotonic()
                     try:
-                        await update_one(selected,60)
+                        # Retrieve and publish raw candles before indicator/journal work.
+                        rows=await market.candles(selected,60)
+                        if rows:
+                            frame_cache.setdefault(selected,{})[60]={"analysis":analyze(rows,timeframe=60),"candles":rows,"at":time.time()}
+                            log.info("EO selected chart asset=%d candles=%d",selected,len(rows))
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
@@ -244,17 +250,42 @@ def status():
             "watched_asset":market.watched_asset,
             "live_stream_active":market.live_snapshot(market.watched_asset,60)["fresh"] if market.watched_asset is not None else False}
 
+def chart_snapshot(asset_id):
+    # Read all caches, including raw history, independently of signal status.
+    candidates=[]
+    for tf in (60,300,900):
+        item=frame_cache.get(asset_id,{}).get(tf)
+        if item and item.get("candles"):
+            candidates.append((tf,item["candles"],item.get("analysis",{})))
+        raw=market.cache.get((asset_id,tf))
+        if raw and raw[1]:
+            candidates.append((tf,raw[1],{}))
+    v=results.get(asset_id)
+    if v and v.get("candles"):
+        candidates.append((v.get("timeframe") or 60,v["candles"],v))
+    if not candidates:return None
+    # Latest candle timestamp first; prefer one-minute chart on equal recency.
+    tf,rows,q=max(candidates,key=lambda item:(item[1][-1]["time"],-item[0],len(item[1])))
+    if not q.get("indicators"):q=analyze(rows,timeframe=tf)
+    return {"asset_id":asset_id,"candles":rows[-120:],"timeframe":tf,
+            "indicators":q.get("indicators",{}),"trend":q.get("trend","unknown"),
+            "regime":q.get("regime","unknown"),"stale":market.status!="connected" or time.time()-rows[-1]["time"]>max(180,tf*3),
+            "state":"cached"}
+
 @app.get("/api/assets",dependencies=[Depends(auth)])
 def assets():
-    return [dict(a,
-                 signal=public_result(a["id"]).get("signal","WAIT"),
-                 strength=public_result(a["id"]).get("strength",0),
-                 regime=public_result(a["id"]).get("regime","unknown"),
-                 trend=public_result(a["id"]).get("trend","unknown"),
-                 stale=public_result(a["id"]).get("stale",True),
-                 timeframe=public_result(a["id"]).get("timeframe"),
-                 spark=[r["close"] for r in public_result(a["id"]).get("candles",[])[-24:]])
-            for a in market.assets]
+    out=[]
+    auto={a["id"] for a in first_open_assets(market.assets)}
+    for a in market.assets:
+        q=public_result(a["id"])
+        row=dict(a,signal="WAIT",strength=q.get("strength",0),regime=q.get("regime","unknown"),
+                 trend=q.get("trend","unknown"),stale=q.get("stale",True),timeframe=q.get("timeframe"),
+                 spark=[r["close"] for r in q.get("candles",[])[-24:]])
+        if a["id"] in auto or a["id"]==market.watched_asset:
+            snap=chart_snapshot(a["id"])
+            if snap:row["chart"]=snap
+        out.append(row)
+    return out
 
 @app.get("/api/desired",dependencies=[Depends(auth)])
 def desired():
@@ -307,7 +338,7 @@ def live(asset_id:int):
     a=known(asset_id)
     if a is None:
         raise HTTPException(404,"Market unknown")
-    scan=public_result(asset_id)
+    scan=chart_snapshot(asset_id) or public_result(asset_id)
     tf=scan.get("timeframe") or 60
     streamed=market.live_snapshot(asset_id,tf)
     candles=list(scan.get("candles") or [])
@@ -427,7 +458,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"7.0-gpt-studio","signals_enabled":False}
+    return {"version":"8.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -436,11 +467,12 @@ from src.intervals import aggregate, parse_selection
 DESK_FRAMES=(5,15,30,60,120,180,300,600,900)
 desk_lock=asyncio.Lock()
 desk_last=0.0
+chat_lock=asyncio.Lock()
 
 @app.get("/api/models",dependencies=[Depends(auth)])
 def models():
     return {"providers":[{"id":p,"model":os.getenv(v[1],v[2]),"configured":bool(os.getenv(v[0],"").strip())}
-                         for p,v in PROVIDERS.items()],"enabled":os.getenv("AI_ANALYSIS_ENABLED")=="1"}
+                         for p,v in PROVIDERS.items()],"enabled":os.getenv("AI_ANALYSIS_ENABLED")=="1","diagnostics":provider_diagnostics()}
 
 def descriptive(rows,tf):
     # No fabricated candles, future timestamps, or mixed intervals.
@@ -474,10 +506,10 @@ async def studio(asset_id:int,request:Request):
     prefs=str(body.get("preferences",""))[:1000]
     if lang not in ("ar","en") or provider not in ("auto",*PROVIDERS) or mode not in ("review","chat"):
         raise HTTPException(400,"Invalid settings")
-    if desk_lock.locked() or time.monotonic()-desk_last<10:
-        raise HTTPException(429,"Analysis busy or rate limited; retry shortly")
-    async with desk_lock:
-        desk_last=time.monotonic()
+    lock=chat_lock if mode=="chat" else desk_lock
+    if lock.locked():
+        return {"error":"busy","explanation":None,"validated":False}
+    async with lock:
         frames=[]
         if mode=="review":
             raw={}
@@ -531,7 +563,7 @@ async def studio(asset_id:int,request:Request):
                         "provider":answer["provider"],"model":answer["model"],"validated":False}
             return {"explanation":answer["explanation"],"provider":answer["provider"],"model":answer["model"],"validated":False}
         except AIUnavailable:
-            return {"chosen":None,"checked":len(frames),"usable":len(available),"explanation":None,"provider":None,"model":None,"error":"ai_unavailable","validated":False}
+            return {"chosen":None,"checked":len(frames),"usable":len(available),"explanation":None,"provider":None,"model":None,"error":"ai_unavailable","diagnostics":provider_diagnostics(),"validated":False}
 
 
 def first_open_assets(assets,limit=16):
@@ -548,29 +580,11 @@ def watchlist():
 async def chart_history(asset_id:int):
     a=known(asset_id)
     if not a:raise HTTPException(404,"Market unknown")
-    current=public_result(asset_id)
-    rows=current.get("candles") or []
-    if not rows:
-        for tf in (60,300,900):
-            raw=market.cache.get((asset_id,tf))
-            if raw and raw[1]:
-                rows=raw[1]
-                current={**analyze(rows,timeframe=tf),"timeframe":tf,"stale":True}
-                break
-    if rows:
-        return {"asset_id":asset_id,"candles":rows,"timeframe":current.get("timeframe") or 60,
-                "indicators":current.get("indicators") or {},"trend":current.get("trend","unknown"),
-                "stale":current.get("stale",True),"state":"cached"}
+    snap=chart_snapshot(asset_id)
+    if snap:return snap
     if not a["active"] or market.status!="connected":
         return {"asset_id":asset_id,"candles":[],"state":"unavailable","stale":True}
-    try:
-        rows=await asyncio.wait_for(market.candles(asset_id,60),timeout=14)
-    except asyncio.CancelledError:raise
-    except Exception:
-        return {"asset_id":asset_id,"candles":[],"state":"loading","stale":True}
-    q=analyze(rows,timeframe=60)
-    log.info("EO chart history asset=%s count=%d",asset_id,len(rows))
-    if rows:
-        frame_cache.setdefault(asset_id,{})[60]={"analysis":q,"candles":rows,"at":time.time()}
-    return {"asset_id":asset_id,"candles":rows,"timeframe":60,"indicators":q["indicators"],
-            "trend":q["trend"],"stale":not bool(q["indicators"]),"state":"ready" if rows else "loading"}
+    # Do not wait for a busy websocket lock in an HTTP request. The selected
+    # market worker retrieves history, and the browser polls the cache.
+    market.watched_asset=asset_id
+    return {"asset_id":asset_id,"candles":[],"state":"loading","stale":True}

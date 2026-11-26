@@ -160,7 +160,7 @@ class Market:
                 await self.close()
 
     async def candles(self, asset_id, timeframe=60):
-        if timeframe not in (60,300,900): raise ValueError("Unsupported timeframe")
+        if timeframe not in (5,60,300,900,1800,3600,14400,86400): raise ValueError("Unsupported timeframe")
         async with self.lock:
             if not self.client or not self.client.client.connected or not self.assets:
                 raise RuntimeError("Market feed is offline")

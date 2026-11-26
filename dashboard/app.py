@@ -23,6 +23,7 @@ research_error=None
 log=logging.getLogger("uvicorn.error")
 results={}
 frame_cache={}
+studio_cache={}
 ai_cache={}
 scan_errors={}
 login_attempts={}
@@ -86,14 +87,14 @@ async def update_one(asset_id,frame):
         return
     scan_state.update(asset=asset_id,timeframe=frame)
     rows=await asyncio.wait_for(market.candles(asset_id,frame),timeout=5)
-    analysis=analyze(rows,timeframe=frame)
+    analysis=await asyncio.to_thread(analyze,rows,timeframe=frame)
     try:
         await asyncio.to_thread(journal.observe,asset_id,frame,rows,analysis,a.get('profit'))
     except Exception as exc:
         log.warning('Research journal unavailable: %s',type(exc).__name__)
     cache=frame_cache.setdefault(asset_id,{})
     cache[frame]={"analysis":analysis,"candles":rows,"at":time.time()}
-    opts=[analyze(v["candles"],timeframe=k) for k,v in cache.items()]
+    opts=[v["analysis"] for _,v in sorted(cache.items()) if v.get("analysis")]
     best=choose_best(opts)
     if not best and rows and asset_id not in results:
         results[asset_id]={**analysis,"asset":a,"at":time.time(),"candles":rows,"frames":[],"ai":None}
@@ -106,6 +107,8 @@ async def update_one(asset_id,frame):
                 "trend":x["trend"]} for x in opts],"ai":None}
         scan_errors.pop(asset_id,None)
         scan_state["last_scan"]=time.time()
+    if asset_id==market.watched_asset or asset_id in [x["id"] for x in first_open_assets(market.assets)]:
+        asyncio.create_task(refresh_studio_cache(asset_id))
 
 
 async def live_worker():
@@ -136,14 +139,18 @@ async def live_worker():
                         # Retrieve and publish raw candles before indicator/journal work.
                         rows=await market.candles(selected,60)
                         if rows:
-                            frame_cache.setdefault(selected,{})[60]={"analysis":analyze(rows,timeframe=60),"candles":rows,"at":time.time()}
+                            analysis60=await asyncio.to_thread(analyze,rows,timeframe=60)
+                            frame_cache.setdefault(selected,{})[60]={"analysis":analysis60,"candles":rows,"at":time.time()}
                             log.info("EO selected chart asset=%d candles=%d",selected,len(rows))
+                            asyncio.create_task(refresh_studio_cache(selected))
                         if time.monotonic()-last_short>30:
                             last_short=time.monotonic()
                             try:
                                 short=await asyncio.wait_for(market.candles(selected,5),timeout=5)
                                 if short:
-                                    frame_cache.setdefault(selected,{})[5]={"analysis":analyze(short,timeframe=5),"candles":short,"at":time.time()}
+                                    analysis5=await asyncio.to_thread(analyze,short,timeframe=5)
+                                    frame_cache.setdefault(selected,{})[5]={"analysis":analysis5,"candles":short,"at":time.time()}
+                                    asyncio.create_task(refresh_studio_cache(selected))
                             except Exception:
                                 pass
                     except asyncio.CancelledError:
@@ -284,7 +291,9 @@ def chart_snapshot(asset_id):
     if not candidates:return None
     # Latest candle timestamp first; prefer one-minute chart on equal recency.
     tf,rows,q=max(candidates,key=lambda item:(item[1][-1]["time"],-item[0],len(item[1])))
-    if not q.get("indicators"):q=analyze(rows,timeframe=tf)
+    if not q.get("indicators"):
+        existing=frame_cache.get(asset_id,{}).get(tf)
+        q=(existing or {}).get("analysis",{})
     return {"asset_id":asset_id,"candles":rows[-120:],"timeframe":tf,
             "indicators":q.get("indicators",{}),"trend":q.get("trend","unknown"),
             "regime":q.get("regime","unknown"),"stale":market.status!="connected" or time.time()-rows[-1]["time"]>max(180,tf*3),
@@ -352,6 +361,7 @@ async def watch(asset_id:int):
     if not a or not a["active"]:
         raise HTTPException(404,"Market unavailable")
     market.watched_asset=asset_id
+    asyncio.create_task(refresh_studio_cache(asset_id))
     # Subscription is handled by live_worker; rapid UI switches never queue stale watches.
     return {"watching":asset_id,"subscribed":market.subscribed_asset==asset_id,"source":"Expert Option"}
 
@@ -377,10 +387,11 @@ def live(asset_id:int):
             candles.append(r)
     candles=candles[-120:]
     movement=live_movement(candles,timeframe=tf) if candles else {"direction":"unknown","change_percent":None,"basis":"none","forming":False}
-    provisional=analyze(candles,timeframe=tf) if candles else None
+    base_analysis=(frame_cache.get(asset_id,{}).get(tf) or {}).get("analysis")
+    provisional=dict(base_analysis) if base_analysis else None
     if provisional:
-        provisional=dict(provisional,signal="WAIT",direction="flat",validated=False,
-                         reason="إشارات التداول موقوفة لحين التحقق من النتائج.")
+        provisional.update(signal="WAIT",direction="flat",validated=False,
+                           reason="إشارات التداول موقوفة لحين التحقق من النتائج.")
         provisional["next_candle"]=dict(provisional.get("next_candle") or {},direction="flat",scenario="unvalidated")
     return {"asset_id":asset_id,"timeframe":tf,"candles":candles,
             "last_stream_at":streamed["received_at"],"stream_fresh":streamed["fresh"],
@@ -481,7 +492,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"13.0-gpt-studio","signals_enabled":False}
+    return {"version":"14.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -539,20 +550,20 @@ def descriptive(rows,tf):
             "pattern":q.get("next_candle",{}).get("pattern"),
             "close":closed[-1]["close"]}
 
-def cached_studio_frames(asset_id):
+def build_studio_frames(asset_id):
     raw={}
     for tf in (5,60,300,900):
         item=frame_cache.get(asset_id,{}).get(tf)
         if item and item.get("candles"):
-            raw[tf]=list(item["candles"])
+            raw[tf]=list(item["candles"][-500:])
             continue
         cached=market.cache.get((asset_id,tf))
-        raw[tf]=list(cached[1]) if cached and cached[1] else []
+        raw[tf]=list(cached[1][-500:]) if cached and cached[1] else []
     snap=chart_snapshot(asset_id)
     if snap and snap.get("candles"):
         tf=int(snap.get("timeframe") or 60)
         if tf in (5,60,300,900) and not raw.get(tf):
-            raw[tf]=list(snap["candles"])
+            raw[tf]=list(snap["candles"][-500:])
     now=time.time()
     for target,source in ((15,5),(30,5),(120,60),(180,60),(600,60)):
         raw[target]=aggregate(raw.get(source,[]),source,target,now)
@@ -566,20 +577,47 @@ def cached_studio_frames(asset_id):
         frames.append(item)
     return frames
 
+def publish_studio_cache(asset_id):
+    started=time.perf_counter()
+    frames=build_studio_frames(asset_id)
+    studio_cache[asset_id]={"frames":frames,"at":time.time(),"build_ms":round((time.perf_counter()-started)*1000,1)}
+    return frames
+
+async def refresh_studio_cache(asset_id):
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(publish_studio_cache,asset_id),timeout=2.0)
+    except Exception as exc:
+        log.warning("Studio cache refresh failed asset=%s type=%s",asset_id,type(exc).__name__)
+        return None
+
+def cached_studio_frames(asset_id):
+    cached=studio_cache.get(asset_id)
+    if cached and time.time()-cached["at"]<45:
+        return cached["frames"]
+    # Never do heavy work here. A request returns cached data or warming state.
+    return cached["frames"] if cached else []
+
 @app.get("/api/studio-snapshot/{asset_id}",dependencies=[Depends(auth)])
-def studio_snapshot(asset_id:int, lang:str="ar"):
+async def studio_snapshot(asset_id:int, lang:str="ar"):
     asset=known(asset_id)
     if not asset or not asset["active"]:
         raise HTTPException(404,"Market unavailable")
     if lang not in ("ar","en"):
         raise HTTPException(400,"Invalid language")
     frames=cached_studio_frames(asset_id)
+    if not frames:
+        try:
+            frames=await asyncio.wait_for(asyncio.to_thread(publish_studio_cache,asset_id),timeout=1.2)
+        except asyncio.TimeoutError:
+            return {"chosen":None,"checked":0,"usable":0,"explanation":None,
+                    "source":"warming","error":"warming","validated":False}
     available={x["frame"]:x for x in frames if x["status"]=="available"}
     fallback,summary=technical_fallback(available,lang)
     if fallback:
         fallback.pop("recent_ohlc",None)
     return {"chosen":fallback,"checked":len(frames),"usable":len(available),
-            "explanation":summary,"source":"technical_cache","validated":False}
+            "explanation":summary,"source":"technical_cache","validated":False,
+            "cache_age":round(time.time()-studio_cache.get(asset_id,{}).get("at",time.time()),2)}
 
 @app.post("/api/studio-ai/{asset_id}",dependencies=[Depends(auth)])
 async def studio_ai(asset_id:int,request:Request):
@@ -593,6 +631,8 @@ async def studio_ai(asset_id:int,request:Request):
     if lang not in ("ar","en") or provider not in ("auto",*PROVIDERS):
         raise HTTPException(400,"Invalid settings")
     frames=cached_studio_frames(asset_id)
+    if not frames:
+        return {"error":"warming","chosen":None,"checked":0,"usable":0,"validated":False}
     available={x["frame"]:x for x in frames if x["status"]=="available"}
     if not available:
         return {"error":"no_data","chosen":None,"checked":len(frames),"usable":0,"validated":False}

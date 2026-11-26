@@ -8,7 +8,7 @@ body{background:radial-gradient(ellipse at 80% 0,#261b0c 0,transparent 38%),#080
 .panel{background:linear-gradient(145deg,#17141a,#10101a 75%);border-color:#38303a;border-radius:22px}.hero{border-color:#63451e}.sidebar{border-color:#3a3032}.stat,.frame,.msg,.chart{background:#0f101a;border-color:#302c39}button,input,select,textarea{background:#15141d;border-color:#3c3436}button:hover{background:#2c241b;border-color:#9d6b19}button.active,.market.selected{background:#332511;border-color:#d89d23;color:#ffcf56}.market{border-color:#292631}.market .payout{color:#ffcb54}.primary,button.primary{color:#171108;background:linear-gradient(105deg,#ffd046,#ffa20a);border:0;box-shadow:0 7px 26px #f9a9002f;font-weight:850}#analyze{min-width:210px;padding:13px 22px}.eyebrow,.pill{color:#ffcf69}.pill{background:#2a2115;border-color:#63451e}.chart{padding:8px;background:#0d0e19}.quick-markets{display:flex;gap:6px;overflow:auto;scrollbar-width:thin;margin-top:16px;padding-bottom:6px}.quick-markets button{white-space:nowrap;padding:7px 12px;font-size:12px}.level-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}.level{border:1px solid #373441;border-radius:15px;background:#14141e;padding:15px;text-align:center}.level span{display:block;color:var(--muted);font-size:12px}.level b{font-size:20px;color:#ffcf62}.level.support{background:#0d1b1b;border-color:#1d5147}.level.support b{color:var(--green)}.level.resistance{background:#211317;border-color:#552b34}.level.resistance b{color:var(--red)}.trend{font-size:27px}.frame{border-radius:15px}.frame b:nth-child(2){font-size:29px}.heroHead{gap:15px}.hero h1{font-size:32px}.section{border-color:#342f37}
 @media(max-width:720px){#analyze{min-width:0}.level{padding:10px 6px}.level b{font-size:15px}}
 .frame.chosen{max-width:580px;width:100%;border-color:#b98324;background:linear-gradient(135deg,#2c2317,#12121e);padding:20px}.frame.chosen b:first-of-type{font-size:34px;color:#ffcb54}.frame.chosen b:nth-of-type(2){font-size:21px}.frames:has(.chosen){display:block}</style></head><body>
-<header class="top"><div class="brand">GPT<em>-</em> <small style="font-size:10px;color:#95a4bd">V13</small></div><div class="controls"><span id="status"><i class="dot"></i><span id="statusText">—</span></span><select id="provider" aria-label="AI provider"><option value="auto">AI · Auto</option></select><button id="chatNav">✦ AI Chat</button><button id="lo">LO</button><button id="language">English</button></div></header>
+<header class="top"><div class="brand">GPT<em>-</em> <small style="font-size:10px;color:#95a4bd">V14</small></div><div class="controls"><span id="status"><i class="dot"></i><span id="statusText">—</span></span><select id="provider" aria-label="AI provider"><option value="auto">AI · Auto</option></select><button id="chatNav">✦ AI Chat</button><button id="lo">LO</button><button id="language">English</button></div></header>
 <div id="login" class="panel login" hidden><h2 data-k="login">دخول الاستوديو</h2><input id="password" type="password" autocomplete="current-password" placeholder="كلمة المرور"><button class="primary" id="signIn" data-k="signIn">دخول</button><p id="loginError" class="muted"></p></div>
 <main id="main" class="shell" hidden><aside class="panel sidebar"><div class="sidehead"><h2 data-k="markets">الأسواق</h2><div id="coverage" class="muted">—</div><input class="search" id="search" placeholder="بحث عن سوق"><div class="tabs"><button data-filter="auto16" class="active" data-k="auto16">تلقائي 16</button><button data-filter="all" data-k="all">الكل</button><button data-filter="open" data-k="open">المتاحة</button><button data-filter="stable" data-k="stable">الأقل تذبذباً</button><button data-filter="lo">LO</button></div><div id="filterNote" class="tiny"></div></div><div id="marketList" class="markets"></div></aside>
 <div class="content"><section class="panel hero"><div class="heroHead"><div><div class="eyebrow" data-k="feed">بيانات السوق · EXPERT OPTION</div><h1 id="assetName">—</h1><span id="assetMeta" class="muted">—</span></div><div class="controls"><button id="refresh" data-k="refresh">↻ تحديث</button><button id="analyze" class="primary" data-k="analyze">✦ تحليل شامل</button><button id="export" data-k="export">PNG</button></div></div><div id="quickMarkets" class="quick-markets"></div><div class="stats"><div class="stat"><span data-k="price">آخر سعر</span><b id="lastPrice">—</b></div><div class="stat"><span data-k="trend">الحركة الآن</span><b id="trend">—</b></div><div class="stat"><span data-k="technicalTrend">الترند الفني</span><b id="technicalTrend">—</b></div><div class="stat"><span data-k="vol">التذبذب ATR%</span><b id="atr">—</b></div><div class="stat"><span data-k="period">إطار الرسم</span><b id="chartFrame">—</b></div></div><div class="chart"><canvas id="chart" aria-label="Market candles"></canvas><div class="chartfoot"><span id="source" class="muted">—</span><span id="stamp" class="muted">—</span></div></div><div class="level-grid"><div class="level support"><span data-k="support">دعم تقريبي</span><b id="support">—</b></div><div class="level"><span data-k="regime">حالة السوق</span><b id="regime">—</b></div><div class="level resistance"><span data-k="resistance">مقاومة تقريبية</span><b id="resistance">—</b></div></div><div class="metrics" id="metrics"></div></section>
@@ -68,18 +68,38 @@ $('analyze').onclick=async()=>{
  const id=selected,generation=++reviewGeneration,controller=new AbortController();
  reviewController=controller;reviewBusy=true;report=null;$('analyze').disabled=true;renderReview();jump('result');
 
- // Phase 1: render cached technical result immediately. This never calls EO or AI.
+ // Phase 1: render cached technical result immediately.
+ const snapController=new AbortController();
+ const snapTimer=setTimeout(()=>snapController.abort(),2200);
  try{
-   const snap=await api('/api/studio-snapshot/'+id+'?lang='+lang,{signal:controller.signal});
+   const snap=await api('/api/studio-snapshot/'+id+'?lang='+lang,{signal:snapController.signal});
+   clearTimeout(snapTimer);
    if(id!==selected||generation!==reviewGeneration)return;
-   report=snap;reviewBusy=false;$('analyze').disabled=false;renderReview();
+   if(snap.error==='warming' || !snap.chosen){
+     const x=current||{}, tf=x.timeframe||live?.timeframe||chartData?.timeframe||60;
+     const indicators=x.indicators||live?.provisional?.indicators||chartData?.indicators||{};
+     report={chosen:{frame:tf,trend:x.trend||live?.provisional?.trend||chartData?.trend||'unknown',
+                     regime:x.regime||live?.provisional?.regime||chartData?.regime||'unknown',
+                     indicators,samples:(x.candles||live?.candles||chartData?.candles||[]).length},
+             checked:1,usable:Object.keys(indicators).length?1:0,
+             explanation:lang==='ar'?'عرضت آخر قياسات السوق فوراً بينما يتم تجهيز الفترات بالخلفية.':'Showing the latest cached market measurements while intervals warm in the background.',
+             source:'browser_cache',validated:false};
+   } else report=snap;
+   reviewBusy=false;$('analyze').disabled=false;renderReview();
  }catch(e){
-   if(e.name!=='AbortError'&&id===selected&&generation===reviewGeneration){
-     report={error:'request_failed',explanation:e.message};reviewBusy=false;$('analyze').disabled=false;renderReview();
+   clearTimeout(snapTimer);
+   if(id===selected&&generation===reviewGeneration){
+     const x=current||{}, tf=x.timeframe||live?.timeframe||chartData?.timeframe||60;
+     const indicators=x.indicators||live?.provisional?.indicators||chartData?.indicators||{};
+     report={chosen:{frame:tf,trend:x.trend||live?.provisional?.trend||chartData?.trend||'unknown',
+                     regime:x.regime||live?.provisional?.regime||chartData?.regime||'unknown',
+                     indicators,samples:(x.candles||live?.candles||chartData?.candles||[]).length},
+             checked:1,usable:Object.keys(indicators).length?1:0,
+             explanation:lang==='ar'?'استخدمت آخر قياسات السوق المعروضة لأن تجهيز الفترات تأخر.':'Using the latest displayed measurements because interval preparation was slow.',
+             source:'browser_cache',validated:false};
+     reviewBusy=false;$('analyze').disabled=false;renderReview();
    }
-   return;
  }
-
  // Phase 2: AI may improve the selected interval/explanation, but never blocks the UI.
  const aiController=new AbortController();reviewController=aiController;
  const timer=setTimeout(()=>aiController.abort(),12000);

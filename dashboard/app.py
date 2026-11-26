@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from src.ai import AIUnavailable, PROVIDERS, choose_frame, configured_providers, explain, provider_diagnostics
 from src.market import Market, PREFERRED
-from src.signals import analyze, choose_best, stability_metric, evaluate_historical_signals
+from src.signals import analyze, choose_best, stability_metric, evaluate_historical_signals, live_movement
 
 from src.research import Journal
 
@@ -359,6 +359,7 @@ def live(asset_id:int):
         elif not candles or r["time"]>candles[-1]["time"]:
             candles.append(r)
     candles=candles[-120:]
+    movement=live_movement(candles,timeframe=tf) if candles else {"direction":"unknown","change_percent":None,"basis":"none","forming":False}
     provisional=analyze(candles,timeframe=tf) if candles else None
     if provisional:
         provisional=dict(provisional,signal="WAIT",direction="flat",validated=False,
@@ -367,7 +368,7 @@ def live(asset_id:int):
     return {"asset_id":asset_id,"timeframe":tf,"candles":candles,
             "last_stream_at":streamed["received_at"],"stream_fresh":streamed["fresh"],
             "source":streamed["source"] if streamed["fresh"] else "history_refresh",
-            "provisional":provisional,"server_time":time.time()}
+            "provisional":provisional,"live_movement":movement,"server_time":time.time()}
 
 
 @app.get("/api/stable",dependencies=[Depends(auth)])
@@ -464,7 +465,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"10.0-gpt-studio","signals_enabled":False}
+    return {"version":"11.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.

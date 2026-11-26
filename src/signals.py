@@ -235,3 +235,39 @@ def evaluate_historical_signals(candles, timeframe=60, payout_percent=None):
         "tradable":False,
         "note":"Historical next-close comparison only. Not a verified trade simulator, not an approved trading strategy."
     }
+
+
+def live_movement(rows, timeframe=60, now=None):
+    """Describe the latest observed price movement, separate from technical trend.
+
+    If a forming candle exists, direction is based on its current body.
+    Otherwise compare the latest two completed closes. This is descriptive only.
+    """
+    now=time.time() if now is None else now
+    valid=[]
+    for r in rows or []:
+        try:
+            t=int(r["time"]); o=float(r["open"]); h=float(r["high"]); l=float(r["low"]); c=float(r["close"])
+            if not all(math.isfinite(v) for v in (o,h,l,c)) or not l<=min(o,c)<=max(o,c)<=h:
+                continue
+            valid.append({"time":t,"open":o,"high":h,"low":l,"close":c})
+        except (TypeError,ValueError,KeyError,OverflowError):
+            continue
+    valid.sort(key=lambda x:x["time"])
+    if not valid:
+        return {"direction":"unknown","change_percent":None,"basis":"none","forming":False}
+    last=valid[-1]
+    forming=last["time"]+timeframe>now
+    if forming:
+        start=last["open"]; finish=last["close"]; basis="forming_candle"
+    elif len(valid)>=2:
+        start=valid[-2]["close"]; finish=last["close"]; basis="last_close_change"
+    else:
+        return {"direction":"unknown","change_percent":None,"basis":"insufficient","forming":False}
+    change=(finish-start)/start*100 if start else 0.0
+    # Ignore tiny floating noise; do not manufacture a direction.
+    eps=max(abs(start)*1e-8, (last["high"]-last["low"])*0.015)
+    delta=finish-start
+    direction="up" if delta>eps else "down" if delta<-eps else "flat"
+    return {"direction":direction,"change_percent":round(change,5),"basis":basis,
+            "forming":forming,"start":start,"last":finish}

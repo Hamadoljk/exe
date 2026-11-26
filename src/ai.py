@@ -56,7 +56,16 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
     if selected not in ('auto', *PROVIDERS):
         raise AIUnavailable('Invalid provider')
     configured = configured_providers()
-    options = [p for p in PROVIDERS if configured[p]] if selected == 'auto' else [selected]
+    preferred=os.getenv("AI_PROVIDER","auto").strip().lower()
+    order=[]
+    if selected!="auto":
+        order.append(selected)
+    elif preferred in PROVIDERS:
+        order.append(preferred)
+    for p in ("groq","gemini","opencode"):
+        if p not in order:
+            order.append(p)
+    options=[p for p in order if configured.get(p)]
     if not any(configured.get(p) for p in options):
         raise AIUnavailable('No API key available')
     prompt = prompt_override or _prompt(asset_id, candles, technical, timeframe=timeframe, lang=lang)
@@ -67,6 +76,9 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
                 continue
             keyvar, modelvar, default = PROVIDERS[name]
             model = os.getenv(modelvar, default).strip() or default
+            if name=="opencode" and model.lower().endswith("-free"):
+                record_status(name,"external_free_unsupported")
+                continue
             try:
                 if name == 'gemini':
                     r = await c.post(
@@ -79,7 +91,7 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
                                      for part in candidate.get('content',{}).get('parts',[]))
                 else:
                     url = ('https://api.groq.com/openai/v1/chat/completions' if name == 'groq'
-                           else 'https://opencode.ai/zen/v1/chat/completions')
+                           else 'https://opencode.ai/inference/openai/v1/chat/completions')
                     r = await c.post(
                         url, headers={'Authorization':'Bearer ' + os.environ[keyvar]},
                         json={'model': model,
@@ -105,7 +117,7 @@ async def explain(asset_id, candles, technical, selected='auto', client=None, pr
         raise AIUnavailable('AI providers unavailable: check keys, models and quota')
     if client is not None:
         return await call(client)
-    async with httpx.AsyncClient(timeout=18, follow_redirects=False) as c:
+    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as c:
         return await call(c)
 
 async def choose_frame(asset, options, lang='ar'):

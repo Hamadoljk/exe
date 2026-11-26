@@ -458,7 +458,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"8.0-gpt-studio","signals_enabled":False}
+    return {"version":"9.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -471,8 +471,33 @@ chat_lock=asyncio.Lock()
 
 @app.get("/api/models",dependencies=[Depends(auth)])
 def models():
-    return {"providers":[{"id":p,"model":os.getenv(v[1],v[2]),"configured":bool(os.getenv(v[0],"").strip())}
-                         for p,v in PROVIDERS.items()],"enabled":os.getenv("AI_ANALYSIS_ENABLED")=="1","diagnostics":provider_diagnostics()}
+    items=[]
+    for p,v in PROVIDERS.items():
+        model=(os.getenv(v[1],v[2]).strip() or v[2])
+        configured=bool(os.getenv(v[0],"").strip())
+        usable=not (p=="opencode" and model.lower().endswith("-free"))
+        items.append({"id":p,"model":model,"configured":configured,"usable":usable})
+    return {"providers":items,"enabled":os.getenv("AI_ANALYSIS_ENABLED")=="1","diagnostics":provider_diagnostics()}
+
+def technical_fallback(available,lang):
+    if not available:
+        return None,None
+    def rank(item):
+        regime=item.get("regime")
+        indicators=item.get("indicators") or {}
+        return (1 if regime=="trending" else 0,
+                item.get("samples",0),
+                -float(indicators.get("ATR%",999999)))
+    chosen=max(available.values(),key=rank)
+    tf=chosen["frame"]
+    trend=chosen.get("trend","unknown")
+    atr=(chosen.get("indicators") or {}).get("ATR%")
+    rsi=(chosen.get("indicators") or {}).get("RSI")
+    if lang=="en":
+        summary=f"AI providers are unavailable, so this is a technical fallback, not AI output. Interval {tf}s has the strongest usable data coverage. Observed trend: {trend}; ATR: {atr}; RSI: {rsi}."
+    else:
+        summary=f"تعذر وصول مزودي الذكاء الاصطناعي، لذلك هذه قراءة فنية احتياطية وليست ناتج AI. الإطار {tf} ثانية هو أوضح إطار متاح من ناحية اكتمال البيانات. الترند المرصود: {trend}، ATR: {atr}، RSI: {rsi}."
+    return dict(chosen),summary
 
 def descriptive(rows,tf):
     # No fabricated candles, future timestamps, or mixed intervals.
@@ -537,7 +562,12 @@ async def studio(asset_id:int,request:Request):
         else:
             for tf in DESK_FRAMES:
                 item=frame_cache.get(asset_id,{}).get(tf)
-                if item:frames.append(descriptive(item["candles"],tf))
+                if item:
+                    frames.append(descriptive(item["candles"],tf))
+            if not frames:
+                snap=chart_snapshot(asset_id)
+                if snap and snap.get("candles"):
+                    frames.append(descriptive(snap["candles"],snap.get("timeframe") or 60))
         data={"market":known(asset_id)["name"],"frames":frames,"mode":mode,
               "question":question,"preferences":prefs}
         available={x["frame"]:x for x in frames if x["status"]=="available"}
@@ -563,7 +593,11 @@ async def studio(asset_id:int,request:Request):
                         "provider":answer["provider"],"model":answer["model"],"validated":False}
             return {"explanation":answer["explanation"],"provider":answer["provider"],"model":answer["model"],"validated":False}
         except AIUnavailable:
-            return {"chosen":None,"checked":len(frames),"usable":len(available),"explanation":None,"provider":None,"model":None,"error":"ai_unavailable","diagnostics":provider_diagnostics(),"validated":False}
+            fallback,summary=technical_fallback(available,lang)
+            if fallback:
+                fallback.pop("recent_ohlc",None)
+            return {"chosen":fallback,"checked":len(frames),"usable":len(available),"explanation":summary,
+                    "provider":None,"model":None,"error":"ai_unavailable","diagnostics":provider_diagnostics(),"validated":False}
 
 
 def first_open_assets(assets,limit=16):

@@ -26,7 +26,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(AIUnavailable): asyncio.run(explain(1,ROWS,TECH))
     def test_groq(self):
         c=FakeClient()
-        with patch.dict(os.environ,{'AI_ANALYSIS_ENABLED':'1','GROQ_API_KEY':'fake-key'}):
+        with patch.dict(os.environ,{'AI_ANALYSIS_ENABLED':'1','AI_PROVIDER':'auto','GROQ_API_KEY':'fake-key','GROQ_MODEL':'openai/gpt-oss-20b','GEMINI_API_KEY':'','OPENCODE_API_KEY':''},clear=False):
             result=asyncio.run(explain(1,ROWS,TECH,selected='groq',client=c))
         self.assertEqual(result['provider'],'groq')
         self.assertEqual(result['technical_signal'],'WAIT')

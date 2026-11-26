@@ -27,7 +27,10 @@ class MarketSwitchAnalysisTests(unittest.TestCase):
         env={"DASHBOARD_PASSWORD":"switch-test","EXPERT_OPTION_TOKEN":"",
              "EO_AUTHORIZED":"0","AI_ANALYSIS_ENABLED":"0"}
         try:
-            with patch.dict(os.environ,env,clear=False):
+            old_status=d.market.status
+            d.market.status="offline"
+            with patch.object(d.market,"refresh",new=AsyncMock(return_value=None)):
+              with patch.dict(os.environ,env,clear=False):
                 with TestClient(d.app,base_url="https://testserver") as c:
                     self.assertEqual(c.post("/login",json={"password":"switch-test"}).status_code,200)
                     r=c.post(f"/api/studio/{asset}",json={"lang":"ar","provider":"auto","mode":"review"})
@@ -37,6 +40,7 @@ class MarketSwitchAnalysisTests(unittest.TestCase):
                     self.assertEqual(body["chosen"]["frame"],60)
                     self.assertEqual(body["error"],"ai_unavailable")
             d.market.candles.assert_not_called()
+            d.market.status=old_status
         finally:
             d.market.assets=old_assets
             d.frame_cache.pop(asset,None)
@@ -54,7 +58,10 @@ class MarketSwitchAnalysisTests(unittest.TestCase):
                 d.frame_cache[asset]={60:{"analysis":d.analyze(rows,timeframe=60),"candles":rows,"at":now}}
             env={"DASHBOARD_PASSWORD":"switch-test","EXPERT_OPTION_TOKEN":"",
                  "EO_AUTHORIZED":"0","AI_ANALYSIS_ENABLED":"0"}
-            with patch.dict(os.environ,env,clear=False):
+            old_status=d.market.status
+            d.market.status="offline"
+            with patch.object(d.market,"refresh",new=AsyncMock(return_value=None)):
+              with patch.dict(os.environ,env,clear=False):
                 with TestClient(d.app,base_url="https://testserver") as c:
                     c.post("/login",json={"password":"switch-test"})
                     first=c.post("/api/studio/771002",json={"lang":"ar","provider":"auto","mode":"review"})
@@ -62,6 +69,7 @@ class MarketSwitchAnalysisTests(unittest.TestCase):
                     self.assertEqual(first.status_code,200)
                     self.assertEqual(second.status_code,200)
                     self.assertNotEqual(second.json().get("error"),"busy")
+            d.market.status=old_status
         finally:
             d.market.assets=old_assets
             d.frame_cache.pop(771002,None);d.frame_cache.pop(771003,None)

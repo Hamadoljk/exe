@@ -23,7 +23,7 @@ class FakeClient:
 class AiFallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_free_opencode_skips_to_groq(self):
         env={"AI_ANALYSIS_ENABLED":"1","OPENCODE_API_KEY":"x","OPENCODE_MODEL":"mimo-v2.5-free",
-             "GROQ_API_KEY":"y","GROQ_MODEL":"llama-3.3-70b-versatile","GEMINI_API_KEY":""}
+             "GROQ_API_KEY":"y","GROQ_MODEL":"openai/gpt-oss-20b","GEMINI_API_KEY":""}
         with patch.dict(os.environ,env,clear=False):
             client=FakeClient()
             out=await explain(1,[],{"signal":"WAIT"},selected="opencode",client=client,prompt_override="x")

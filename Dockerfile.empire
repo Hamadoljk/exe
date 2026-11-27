@@ -3,6 +3,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY src ./src
-COPY empire.py empire.html ./
+COPY empire.py empire.html test_empire.py ./
+RUN python -m unittest test_empire -v
 ENV DEMO_ONLY=true
 CMD ["sh","-c","uvicorn empire:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

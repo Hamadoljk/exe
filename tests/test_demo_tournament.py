@@ -47,4 +47,14 @@ class TestDemoTournament(unittest.TestCase):
         with patch.dict(os.environ,{"DEMO_ONLY":"false"}):
             with self.assertRaises(ValueError):self.t.start({"id":1,"name":"test"},1000)
 
+    def test_settlement_is_asset_specific(self):
+        run=self.t.start({"id":-1,"name":"all"},1000)["run"]
+        with self.t.db() as con:
+            for n,a in (("Gemini",42),("Groq",43)):
+                con.execute("INSERT INTO demo_observations(run,round,bot,model,target,created,direction,payout,result,asset) VALUES(?,?,?,?,?,?,?,?,?,?)",(run["id"],1,n,"test",1080,1000,"UP",80,"PENDING",a))
+        self.t.settle(run,[dict(time=1080,open=1,close=2)],1140,42)
+        with self.t.db() as con:
+            rows={r["bot"]:r["result"] for r in con.execute("SELECT bot,result FROM demo_observations")}
+        self.assertEqual(rows,{"Gemini":"WIN","Groq":"PENDING"})
+
 if __name__=="__main__":unittest.main()

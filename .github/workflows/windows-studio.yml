@@ -20,15 +20,15 @@ jobs:
       - name: Check executable exists and record SHA256
         shell: pwsh
         run: |
-          $exe = Get-Item publish/Q8-ROZ-Studio.exe
+          $exe = Get-Item publish/Q8-ROZ-Studio-V16.exe
           if ($exe.Length -lt 1000000) { throw 'Unexpected executable size' }
           $hash = Get-FileHash $exe.FullName -Algorithm SHA256
           $hash.Hash | Set-Content publish/SHA256.txt
           Get-ChildItem publish
       - uses: actions/upload-artifact@v4
         with:
-          name: Q8-ROZ-Studio-Windows-x64
+          name: Q8-ROZ-Studio-V16-Windows-x64
           path: |
-            publish/Q8-ROZ-Studio.exe
+            publish/Q8-ROZ-Studio-V16.exe
             publish/SHA256.txt
           if-no-files-found: error

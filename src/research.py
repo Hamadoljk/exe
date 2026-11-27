@@ -5,8 +5,8 @@ import sqlite3
 import time
 from contextlib import closing
 
-VERSION="baseline-v1"
-FRAMES=(60,300,900)
+VERSION="closed-candle-v2"
+FRAMES=(5,15,30,60,120,180,300,600,900)
 
 class Journal:
     def __init__(self,path=None):
@@ -45,16 +45,22 @@ class Journal:
                 outcome="tie" if o==c else ("match" if (c>o)==(item["direction"]=="CALL") else "miss")
                 db.execute("UPDATE observations SET outcome=?,opening=?,closing=?,settled=? WHERE asset=? AND frame=? AND target=? AND version=? AND outcome='pending'",(outcome,o,c,now,asset,frame,target,VERSION))
             db.execute("UPDATE observations SET outcome='missing',settled=? WHERE asset=? AND frame=? AND outcome='pending' AND target<?",(now,asset,frame,now-86400))
-            if technical.get("signal") not in ("CALL","PUT") or not technical.get("indicators") or not closed:return
+            if not closed:return
             latest=max(closed)
             # Target a future full candle, never a candle already underway.
             target=(int(now)//frame+1)*frame
             if latest+2*frame<now:return
             # Require a contiguous input tail, avoid crossing market breaks.
             if any(latest-i*frame not in closed for i in range(30)):return
+            # Independent paper baseline using only contiguous completed bars.
+            recent=[closed[latest-i*frame] for i in range(12)]
+            moves=[c-o for o,c in recent]
+            total=sum(abs(x) for x in moves)
+            if not total or abs(sum(moves))/total<0.6:return
+            direction="CALL" if sum(moves)>0 else "PUT"
             try:p=float(payout);p=p if math.isfinite(p) and 0<p<=100 else None
             except (ValueError,TypeError):p=None
-            db.execute("INSERT OR IGNORE INTO observations(asset,frame,target,recorded,version,direction,payout) VALUES (?,?,?,?,?,?,?)",(asset,frame,target,now,VERSION,technical["signal"],p))
+            db.execute("INSERT OR IGNORE INTO observations(asset,frame,target,recorded,version,direction,payout) VALUES (?,?,?,?,?,?,?)",(asset,frame,target,now,VERSION,direction,p))
             db.execute("DELETE FROM observations WHERE rowid IN (SELECT rowid FROM observations WHERE outcome!='pending' ORDER BY target DESC LIMIT -1 OFFSET 30000)")
 
     def summary(self,asset=None):
@@ -66,10 +72,11 @@ class Journal:
             frames=[dict(r) for r in db.execute("""SELECT frame, SUM(outcome='match') matches,SUM(outcome='miss') misses,
                        SUM(outcome='tie') ties,SUM(outcome='pending') pending,SUM(outcome='missing') missing
                        FROM observations """+where+" GROUP BY frame ORDER BY frame",args)]
+            groups=[dict(r) for r in db.execute("SELECT asset,frame, SUM(outcome=\'match\') matches, SUM(outcome=\'miss\') misses, SUM(outcome=\'tie\') ties FROM observations "+where+" GROUP BY asset,frame ORDER BY asset,frame",args)]
             recent=[dict(r) for r in db.execute("SELECT asset,frame,target,recorded,outcome,opening,closing,settled,CASE WHEN outcome IN ('match','miss','tie') THEN direction ELSE NULL END direction FROM observations "+where+" ORDER BY target DESC LIMIT 25",args)]
         n=counts.get("match",0)+counts.get("miss",0)
         return {"version":VERSION,"matches":counts.get("match",0),"misses":counts.get("miss",0),
                 "ties":counts.get("tie",0),"pending":counts.get("pending",0),"missing":counts.get("missing",0),
                 "resolved":n,"match_rate":counts.get("match",0)/n if n else None,
-                "frames":frames,"recent":recent,"validated":False,
+                "frames":frames,"groups":groups,"recent":recent,"validated":False,
                 "storage":"local_container","method":"Future full candle open-to-close; research only; not broker settlement."}

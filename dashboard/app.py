@@ -17,7 +17,12 @@ from src.signals import analyze, choose_best, stability_metric, evaluate_histori
 
 from src.research import Journal
 
+from src.demo_tournament import Tournament
+
+if os.getenv('EO_BROKER_TOKEN','').strip() and not os.getenv('EXPERT_OPTION_TOKEN','').strip():
+    os.environ['EXPERT_OPTION_TOKEN']=os.environ['EO_BROKER_TOKEN']
 market=Market()
+demo_tournament=Tournament()
 journal=Journal()
 research_error=None
 log=logging.getLogger("uvicorn.error")
@@ -222,11 +227,14 @@ async def lifespan(app):
     t1=asyncio.create_task(maintain())
     t2=asyncio.create_task(scanner())
     t3=asyncio.create_task(live_worker())
-    yield
-    for t in (t1,t2,t3):t.cancel()
-    for t in (t1,t2,t3):
-        with suppress(asyncio.CancelledError):await t
-    await market.close()
+    t4=asyncio.create_task(demo_tournament.worker(market,analyze))
+    try:
+        yield
+    finally:
+        for t in (t1,t2,t3,t4):t.cancel()
+        for t in (t1,t2,t3,t4):
+            with suppress(asyncio.CancelledError):await t
+        await market.close()
 
 app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 
@@ -794,3 +802,23 @@ def candle_lab(asset_id:int):
     if not snap:return {"status":"insufficient","asset_id":asset_id}
     report=candle_report(snap["candles"],snap["timeframe"])
     return dict(report,asset_id=asset_id,validated=False)
+
+
+@app.get("/api/demo",dependencies=[Depends(auth)])
+async def demo_status():
+    try:return demo_tournament.summary()
+    except Exception:raise HTTPException(503,"Demo storage unavailable")
+
+@app.post("/api/demo/start/{asset_id}",dependencies=[Depends(auth)])
+async def demo_start(asset_id:int):
+    a=known(asset_id)
+    if market.status!="connected" or not a or not a["active"]:
+        raise HTTPException(409,"Choose an active EO market first")
+    try:return demo_tournament.start(a)
+    except ValueError as exc:raise HTTPException(409,str(exc))
+    except Exception:raise HTTPException(503,"Demo storage unavailable")
+
+@app.post("/api/demo/stop",dependencies=[Depends(auth)])
+async def demo_stop():
+    try:return demo_tournament.stop()
+    except Exception:raise HTTPException(503,"Demo storage unavailable")

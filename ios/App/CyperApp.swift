@@ -7,6 +7,7 @@ struct Dashboard: UIViewRepresentable {
     func makeCoordinator() -> Bridge { Bridge() }
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "railway")
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
@@ -48,7 +49,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
         }.resume()
     }
     private func allowed(_ path: String, _ method: String) -> Bool {
-        let get = ["^/api/assets$", "^/api/research$", "^/api/chart/[0-9]+$", "^/api/studio-snapshot/[0-9]+[?]lang=(ar|en)$"]
+        let get = ["^/api/assets$", "^/api/research$", "^/api/validation/[0-9]+$", "^/api/chart/[0-9]+$", "^/api/studio-snapshot/[0-9]+[?]lang=(ar|en)$"]
         let post = ["^/login$", "^/logout$", "^/api/watch/[0-9]+$", "^/api/studio-ai/[0-9]+$"]
         return (method == "GET" ? get : method == "POST" ? post : []).contains { path.range(of: $0, options: .regularExpression) != nil }
     }

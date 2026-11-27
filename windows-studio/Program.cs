@@ -23,10 +23,11 @@ internal sealed class StudioWindow : Form
     private readonly Label detail = new();
     private readonly Button retry = new();
     private bool initializing;
+    private byte[]? dashboard;
 
     internal StudioWindow()
     {
-        Text = "Q8 ROZ | GPT- V15 • DEMO STUDIO";
+        Text = "Q8 ROZ | GPT- V16 • DEMO STUDIO";
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
         MinimumSize = new Size(850, 550);
@@ -49,7 +50,7 @@ internal sealed class StudioWindow : Form
         center.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         center.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         center.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
-        title.Text = "Q8 ROZ • GPT- V15";
+        title.Text = "Q8 ROZ • GPT- V16";
         title.AutoSize = true;
         title.Font = new Font("Segoe UI", 26, FontStyle.Bold);
         title.ForeColor = Color.FromArgb(103, 228, 214);
@@ -106,10 +107,18 @@ internal sealed class StudioWindow : Form
             {
                 var path = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Q8ROZ", "StudioWebView");
+                    "Q8ROZ", "StudioWebViewV16");
                 var env = await CoreWebView2Environment.CreateAsync(userDataFolder: path);
                 await web.EnsureCoreWebView2Async(env);
                 var core = web.CoreWebView2;
+                using (var resource = typeof(StudioWindow).Assembly.GetManifestResourceStream("Q8RozStudio.Studio.html") ?? throw new InvalidOperationException("Missing bundled dashboard"))
+                using (var buffer = new MemoryStream()) { resource.CopyTo(buffer); dashboard = buffer.ToArray(); }
+                core.AddWebResourceRequestedFilter(Studio.AbsoluteUri, CoreWebView2WebResourceContext.Document);
+                core.WebResourceRequested += (_, e) =>
+                {
+                    if (e.Request.Method == "GET" && e.Request.Uri == Studio.AbsoluteUri && dashboard != null)
+                        e.Response = env.CreateWebResourceResponse(new MemoryStream(dashboard, false), 200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+                };
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.IsStatusBarEnabled = false;

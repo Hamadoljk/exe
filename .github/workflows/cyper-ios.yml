@@ -1,0 +1,24 @@
+name: Cyper Triding unsigned IPA
+on:
+  push:
+    branches: [cyper-ios]
+    paths: ['ios/**', '.github/workflows/cyper-ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    # Private repositories require an explicit free-quota confirmation.
+    if: ${{ !github.event.repository.private || vars.CYPER_FREE_BUILD == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cyper-Triding-unsigned
+          path: ios/dist/Cyper-Triding.ipa
+          retention-days: 1
+          if-no-files-found: error

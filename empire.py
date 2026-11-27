@@ -79,7 +79,7 @@ async def predict(bot,rows):
     model=os.getenv(modelvar,default)
     url=url.format(account=os.getenv("CLOUDFLARE_ACCOUNT_ID",""))
     data=[[r[k] for k in ("open","high","low","close")] for r in rows[-30:]]
-    prompt="Research simulation only. Forecast direction of the next full 60-second candle from historical closed OHLC; uncertainty is high. Reply exactly UP, DOWN, or WAIT if unsure. OHLC: "+json.dumps(data)
+    prompt="Research simulation only. Forecast direction of a full 60-second candle beginning 30–90 seconds after this request from historical closed OHLC; uncertainty is high. Reply exactly UP, DOWN, or WAIT if unsure. OHLC: "+json.dumps(data)
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             res=await client.post(url,headers={"Authorization":"Bearer "+os.environ[key]},json={"model":model,"messages":[{"role":"user","content":prompt}],"max_tokens":12})
@@ -143,7 +143,7 @@ def health():return {"ok":True,"demo_only":True}
 @app.get("/")
 def home():return FileResponse(Path(__file__).with_name("empire.html"),headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
 @app.get("/empire/status",dependencies=[Depends(auth)])
-def status():
+async def status():
     flags=enabled();bots=[]
     for b in BOTS:
         counts={r[0]:r[1] for r in db.execute("SELECT result,COUNT(*) FROM observations WHERE bot=? GROUP BY result",(b,))}
@@ -154,7 +154,7 @@ def status():
 class Toggle(BaseModel):
     enabled:bool
 @app.post("/empire/bots/{name}",dependencies=[Depends(auth)])
-def toggle(name:str,value:Toggle):
+async def toggle(name:str,value:Toggle):
     if name not in (*BOTS,"all"):raise HTTPException(404,"Unknown bot")
     if name=="all":db.execute("UPDATE bots SET enabled=?",(int(value.enabled),))
     else:db.execute("UPDATE bots SET enabled=? WHERE name=?",(int(value.enabled),name))

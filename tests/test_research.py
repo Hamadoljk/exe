@@ -32,10 +32,19 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(report["pending"],0)
         self.assertFalse(report["validated"])
         self.assertEqual(report["match_rate"],1)
-    def test_no_record_on_gap_or_wait(self):
+    def test_no_record_on_gap_and_independent_baseline(self):
         rows=bars(60000-60*70,70)
         self.j.observe(2,60,rows[:-2]+rows[-1:],{"signal":"CALL","indicators":{"RSI":60}},80,now=60020)
+        self.assertEqual(self.j.summary(2)["pending"],0)
+        # The closed-candle-v2 research baseline is intentionally independent
+        # of the UI's WAIT signal; contiguous strongly directional bars qualify.
         self.j.observe(2,60,rows,{"signal":"WAIT","indicators":{"RSI":60}},80,now=60020)
+        self.assertEqual(self.j.summary(2)["pending"],1)
+    def test_independent_baseline_abstains_on_conflicting_bars(self):
+        rows=bars(60000-60*70,70)
+        for i,r in enumerate(rows):
+            if i%2:r["close"]=99
+        self.j.observe(2,60,rows,{"signal":"CALL"},80,now=60020)
         self.assertEqual(self.j.summary(2)["pending"],0)
     def test_missing_data_is_not_loss(self):
         rows=bars(60000-60*70,70)

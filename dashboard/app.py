@@ -18,11 +18,13 @@ from src.signals import analyze, choose_best, stability_metric, evaluate_histori
 from src.research import Journal
 
 from src.demo_tournament import Tournament
+from src.market_scan import MarketScan
 
 if os.getenv('EO_BROKER_TOKEN','').strip() and not os.getenv('EXPERT_OPTION_TOKEN','').strip():
     os.environ['EXPERT_OPTION_TOKEN']=os.environ['EO_BROKER_TOKEN']
 market=Market()
 demo_tournament=Tournament()
+market_scan=MarketScan()
 journal=Journal()
 research_error=None
 log=logging.getLogger("uvicorn.error")
@@ -177,16 +179,18 @@ async def maintain():
 async def scanner():
     """Light background warm-up.
 
-    Only the first 16 open broker markets are refreshed in the background.
-    The currently watched market always has priority. No 5m/15m sweep over all
-    67+ markets, which previously saturated the single EO websocket.
+    Rotate all active broker markets without opening additional connections.
+    The first 16 and watched market receive dedicated refresh slots.
     """
     cursor=0
+    other_cursor=0
     while True:
         if market.status!="connected":
             await asyncio.sleep(2)
             continue
-        open_assets=[a["id"] for a in market.assets if a["active"]][:16]
+        all_open=[a["id"] for a in market.assets if a["active"]]
+        open_assets=all_open[:16]
+        other_assets=all_open[16:]
         watched=market.watched_asset
         targets=([watched] if watched in open_assets or watched is not None else [])+open_assets
         seen=[]
@@ -201,7 +205,7 @@ async def scanner():
             requested=priority.get_nowait()
             priority.task_done()
             rid,rtf=requested
-            if rid==watched or rid in open_assets:
+            if rid==watched or rid in all_open:
                 try:
                     await asyncio.wait_for(update_one(rid,rtf),timeout=6)
                 except Exception:
@@ -209,7 +213,11 @@ async def scanner():
         except asyncio.QueueEmpty:
             pass
 
-        asset_id=seen[cursor%len(seen)]
+        if other_assets and cursor%3!=0:
+            asset_id=other_assets[other_cursor%len(other_assets)]
+            other_cursor+=1
+        else:
+            asset_id=seen[(cursor//3 if other_assets else cursor)%len(seen)]
         cursor+=1
         if asset_id==watched:
             await asyncio.sleep(.35)
@@ -227,12 +235,13 @@ async def lifespan(app):
     t1=asyncio.create_task(maintain())
     t2=asyncio.create_task(scanner())
     t3=asyncio.create_task(live_worker())
-    t4=asyncio.create_task(demo_tournament.worker(market,analyze))
+    t4=asyncio.create_task(demo_tournament.worker(market,analyze,market_scan))
+    t5=asyncio.create_task(market_scan.worker(market,analyze))
     try:
         yield
     finally:
-        for t in (t1,t2,t3,t4):t.cancel()
-        for t in (t1,t2,t3,t4):
+        for t in (t1,t2,t3,t4,t5):t.cancel()
+        for t in (t1,t2,t3,t4,t5):
             with suppress(asyncio.CancelledError):await t
         await market.close()
 
@@ -821,4 +830,17 @@ async def demo_start(asset_id:int):
 @app.post("/api/demo/stop",dependencies=[Depends(auth)])
 async def demo_stop():
     try:return demo_tournament.stop()
+    except Exception:raise HTTPException(503,"Demo storage unavailable")
+
+
+@app.get("/api/market-scan",dependencies=[Depends(auth)])
+async def market_scan_status():
+    return market_scan.snapshot
+
+@app.post("/api/demo/start",dependencies=[Depends(auth)])
+async def demo_start_all():
+    if market.status!="connected" or not any(a["active"] for a in market.assets):
+        raise HTTPException(409,"EO markets are not available yet")
+    try:return demo_tournament.start({"id":-1,"name":"All active EO markets"})
+    except ValueError as exc:raise HTTPException(409,str(exc))
     except Exception:raise HTTPException(503,"Demo storage unavailable")

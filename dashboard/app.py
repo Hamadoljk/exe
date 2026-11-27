@@ -492,7 +492,7 @@ def research(asset_id:int|None=None):
 
 @app.get("/api/release")
 def release():
-    return {"version":"14.0-gpt-studio","signals_enabled":False}
+    return {"version":"15.0-gpt-studio","signals_enabled":False}
 
 
 # Extended intervals are sampled on demand for the selected market only.
@@ -533,6 +533,8 @@ def technical_fallback(available,lang):
         summary=f"تعذر وصول مزودي الذكاء الاصطناعي، لذلك هذه قراءة فنية احتياطية وليست ناتج AI. الإطار {tf} ثانية هو أوضح إطار متاح من ناحية اكتمال البيانات. الترند المرصود: {trend}، ATR: {atr}، RSI: {rsi}."
     return dict(chosen),summary
 
+from src.microstructure import candle_report
+
 def descriptive(rows,tf):
     # No fabricated candles, future timestamps, or mixed intervals.
     now=time.time()
@@ -548,7 +550,7 @@ def descriptive(rows,tf):
             "trend":q["trend"],"regime":q["regime"],"indicators":ind,
             "range_high":high,"range_low":low,
             "pattern":q.get("next_candle",{}).get("pattern"),
-            "close":closed[-1]["close"]}
+            "close":closed[-1]["close"],"microstructure":candle_report(closed,tf,now)}
 
 def build_studio_frames(asset_id):
     raw={}
@@ -784,3 +786,11 @@ async def chart_history(asset_id:int):
     # market worker retrieves history, and the browser polls the cache.
     market.watched_asset=asset_id
     return {"asset_id":asset_id,"candles":[],"state":"loading","stale":True}
+
+@app.get("/api/candle-lab/{asset_id}",dependencies=[Depends(auth)])
+def candle_lab(asset_id:int):
+    if not known(asset_id):raise HTTPException(404,"Unknown market")
+    snap=chart_snapshot(asset_id)
+    if not snap:return {"status":"insufficient","asset_id":asset_id}
+    report=candle_report(snap["candles"],snap["timeframe"])
+    return dict(report,asset_id=asset_id,validated=False)

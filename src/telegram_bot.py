@@ -139,7 +139,7 @@ def measure_market(asset_id, frame_cache, market_cache, now=None, mode="normal")
                 break
             tail.append(bar)
         tail.reverse()
-        if len(tail) < 60 or now - (tail[-1]["time"] + tf) > max(10, 2*tf):
+        if len(tail) < 60 or now - (tail[-1]["time"] + tf) > max(10, 1.5*tf):
             continue
         tech = analyze(tail, now=now, timeframe=tf)
         micro = candle_report(tail, tf, now=now)

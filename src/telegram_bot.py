@@ -21,6 +21,7 @@ from src.intervals import aggregate
 from src.market_scan import measures
 from src.microstructure import candle_report
 from src.signals import analyze
+from src.telegram_ensemble import multi_review, format_multi, configured_models
 
 LOG = logging.getLogger("uvicorn.error")
 KUWAIT = ZoneInfo("Asia/Kuwait")
@@ -176,7 +177,8 @@ def measure_market(asset_id, frame_cache, market_cache, now=None, mode="normal")
                       "indicators": ind, "votes": votes, "up": up, "down": down,
                       "pattern": last["pattern"], "last_candle": tail[-1]["time"] + tf,
                       "last_close": tail[-1]["close"], "samples": len(tail),
-                      "support": micro["support"], "resistance": micro["resistance"]})
+                      "support": micro["support"], "resistance": micro["resistance"],
+                      "recent_ohlc": tail[-8:]})
     if not found:
         return {"status": "NO TRADING", "reason": "لا توجد 60 شمعة مكتملة ومتتابعة وحديثة على إطار مدعوم.",
                 "frame": None, "validated": False}
@@ -185,7 +187,7 @@ def measure_market(asset_id, frame_cache, market_cache, now=None, mode="normal")
     best = next((x for x in found if x["can_observe"]), None)
     if best is None:
         best = found[0]
-    return dict(best, status=("OBSERVE" if best["can_observe"] else "NO TRADING"),
+    return dict(best, frames=found, status=("OBSERVE" if best["can_observe"] else "NO TRADING"),
                 reason=("قراءة فنية متوافقة لكنها غير مُعايرة." if best["can_observe"] else
                         "تضارب/تذبذب/زخم غير ملائم في شموع مكتملة."),
                 validated=False)
@@ -242,6 +244,7 @@ class NEXUSTelegram:
         self.queue = queue
         self.seen = {}
         self.last_analysis = {}
+        self.active_chats = set()
 
     @staticmethod
     async def request(method, payload):
@@ -280,6 +283,7 @@ class NEXUSTelegram:
             {"command": "lo", "description": "LO - سيناريو الشمعة / NO TRADING"},
             {"command": "markets", "description": "اختر السوق"},
             {"command": "help", "description": "المساعدة"},
+            {"command": "models", "description": "النماذج المستخدمة بالتحليل"},
         ]})
 
     @staticmethod
@@ -335,25 +339,46 @@ class NEXUSTelegram:
             await self.send(chat_id, "🚫 NO TRADING · السوق غير متاح الآن.")
             return
         now = time.monotonic()
-        if now - self.last_analysis.get(chat_id, 0) < 2.5:
-            await self.send(chat_id, "⏳ انتظر ثواني قبل إعادة التحليل.")
+        if chat_id in self.active_chats:
+            await self.send(chat_id, "⏳ جاري تحليل سابق لنفس المحادثة، انتظر النتيجة.")
+            return
+        if now - self.last_analysis.get(chat_id, 0) < 15:
+            await self.send(chat_id, "⏳ انتظر قليلاً قبل إعادة التحليل لحماية حصة API.")
             return
         self.last_analysis[chat_id] = now
+        self.active_chats.add(chat_id)
         try:
-            result = await asyncio.wait_for(asyncio.to_thread(
-                measure_market, asset_id, self.frame_cache, self.market_cache, time.time(), mode), timeout=6)
-        except (asyncio.TimeoutError, ValueError, TypeError, KeyError, OverflowError):
-            result = {"status":"NO TRADING", "reason":"فشل تجهيز قراءة موثوقة من بيانات الشموع.",
-                      "frame":None}
-        if not result.get("frame"):
-            self.warm(asset_id)
-        text = format_report(asset, result, mode)
-        await self.send(chat_id, text, {"inline_keyboard":[
-            [{"text":"🔄 حلل مرة ثانية", "callback_data":"a:%s:%d" % (mode,asset_id)}],
-            [{"text":"📋 الأسواق", "callback_data":"p:%s:all:0" % mode},
-             {"text":"⚡ LO" if mode!="lo" else "📊 NORMAL",
-              "callback_data":"a:%s:%d" % ("lo" if mode!="lo" else "normal",asset_id)}]
-        ]})
+            try:
+                result = await asyncio.wait_for(asyncio.to_thread(
+                    measure_market, asset_id, self.frame_cache, self.market_cache, time.time(), mode), timeout=8)
+            except (asyncio.TimeoutError, ValueError, TypeError, KeyError, OverflowError):
+                result = {"status": "NO TRADING", "reason": "تعذر تجهيز شموع مكتملة للتحليل.",
+                          "frame": None}
+            if not result.get("frame"):
+                self.warm(asset_id)
+            if result.get("frame"):
+                await self.send(chat_id, "🔬 <b>NEXUS AI</b>\n"
+                    "جاري مراجعة الشموع والزخم عبر النماذج المفعلة. قد يستغرق التحليل بعض الوقت…")
+            try:
+                review = await asyncio.wait_for(multi_review(
+                    asset, dict(result, mode=mode)), timeout=65)
+            except (asyncio.TimeoutError, ValueError, KeyError, TypeError):
+                review = {"status": "NO TRADING", "reason": "تعذر إتمام مراجعة النماذج.",
+                          "count": 0, "attempted": 0, "providers": 0, "agreed": 0, "reviews": []}
+            final = dict(result)
+            if result["status"] == "OBSERVE" and review["status"] != "OBSERVE":
+                final["status"] = "NO TRADING"
+                final["reason"] = review["reason"]
+            text = format_report(asset, final, mode)
+            text += "\n" + format_multi(review)
+            await self.send(chat_id, text, {"inline_keyboard": [
+                [{"text": "🔄 حلل مرة ثانية", "callback_data": "a:%s:%d" % (mode, asset_id)}],
+                [{"text": "📋 الأسواق", "callback_data": "p:%s:all:0" % mode},
+                 {"text": "⚡ LO" if mode != "lo" else "📊 NORMAL",
+                  "callback_data": "a:%s:%d" % ("lo" if mode != "lo" else "normal", asset_id)}]
+            ]})
+        finally:
+            self.active_chats.discard(chat_id)
 
     async def handle(self, update):
         if not isinstance(update, dict) or not isinstance(update.get("update_id"), int):
@@ -399,6 +424,15 @@ class NEXUSTelegram:
                 await self.analysis(chat_id,"lo",int(content[1]))
             else:
                 await self.menu(chat_id,"lo")
+        elif cmd == "/models":
+            models = configured_models()
+            lines = ["🧠 <b>NEXUS AI · النماذج المشاركة</b>"]
+            if not models:
+                lines.append("لا توجد نماذج مفعّلة قابلة للاستخدام حالياً.")
+            else:
+                lines += ["• " + html.escape(p + " · " + m) for p, m in models]
+            lines.append("تُستدعى النماذج ضمن الحصة المحددة؛ لا يتم تنفيذ صفقات.")
+            await self.send(chat_id, "\n".join(lines))
         elif cmd == "/analyze":
             if len(content)>1 and content[1].isdigit():
                 await self.analysis(chat_id,"normal",int(content[1]))

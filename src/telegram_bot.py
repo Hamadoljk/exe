@@ -196,8 +196,8 @@ def format_report(asset, data, mode="normal", now=None):
     k_time = datetime.fromtimestamp(now, KUWAIT).strftime("%H:%M:%S")
     name = html.escape(str(asset["name"]))
     frame = data.get("frame")
-    label = ("%d ثانية" % frame) if frame and frame < 60 else
-            ("%d دقيقة" % (frame // 60)) if frame else "غير متاح"
+    label = (("%d ثانية" % frame) if frame and frame < 60 else
+             ("%d دقيقة" % (frame // 60)) if frame else "غير متاح")
     title = ("⚡ LO" if mode == "lo" else "📊 NORMAL")
     lines = [
         "🤖 <b>NEXUS AI · EO Research</b>",

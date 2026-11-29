@@ -19,6 +19,7 @@ from src.research import Journal
 
 from src.demo_tournament import Tournament
 from src.market_scan import MarketScan
+from src.telegram_bot import NEXUSTelegram, secret_for, telegram_token
 
 if os.getenv('EO_BROKER_TOKEN','').strip() and not os.getenv('EXPERT_OPTION_TOKEN','').strip():
     os.environ['EXPERT_OPTION_TOKEN']=os.environ['EO_BROKER_TOKEN']
@@ -35,6 +36,7 @@ ai_cache={}
 scan_errors={}
 login_attempts={}
 priority=asyncio.Queue(maxsize=300)
+telegram_bot=NEXUSTelegram(market,frame_cache,market.cache,priority)
 scan_lock=asyncio.Lock()
 scan_state={"asset":None,"timeframe":None,"last_scan":0}
 FRAMES=(60,300,900)
@@ -237,10 +239,11 @@ async def lifespan(app):
     t3=asyncio.create_task(live_worker())
     t4=asyncio.create_task(demo_tournament.worker(market,analyze,market_scan))
     t5=asyncio.create_task(market_scan.worker(market,analyze))
+    t6=asyncio.create_task(telegram_bot.startup())
     try:
         yield
     finally:
-        for t in (t1,t2,t3,t4,t5):t.cancel()
+        for t in (t1,t2,t3,t4,t5,t6):t.cancel()
         for t in (t1,t2,t3,t4,t5):
             with suppress(asyncio.CancelledError):await t
         await market.close()
@@ -844,3 +847,27 @@ async def demo_start_all():
     try:return demo_tournament.start({"id":-1,"name":"All active EO markets"})
     except ValueError as exc:raise HTTPException(409,str(exc))
     except Exception:raise HTTPException(503,"Demo storage unavailable")
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request:Request):
+    """Telegram webhook only: requires secret_token header from Telegram."""
+    token=telegram_token()
+    if not token:
+        raise HTTPException(404, "Bot not configured")
+    incoming=request.headers.get("X-Telegram-Bot-Api-Secret-Token","")
+    if not secrets.compare_digest(incoming,secret_for(token)):
+        raise HTTPException(403,"Invalid webhook secret")
+    if int(request.headers.get("content-length","0") or "0")>65536:
+        raise HTTPException(413,"Too large")
+    body=await request.json()
+    if not isinstance(body,dict) or not isinstance(body.get("update_id"),int):
+        raise HTTPException(400,"Invalid update")
+    # Telegram webhook must acknowledge promptly, without waiting for broker IO.
+    asyncio.create_task(telegram_bot.handle(body))
+    return {"ok":True}
+
+@app.get("/api/telegram-status",dependencies=[Depends(auth)])
+def telegram_status():
+    return {"configured":bool(telegram_token()),"mode":"webhook","signals_validated":False,
+            "execution_enabled":False,"market_feed":market.status}

@@ -67,9 +67,6 @@ def configured_models():
         if not os.getenv(keyvar, "").strip():
             continue
         for model in _models(name, modelvar, default):
-            # Older Groq selections are retired. Do not waste quota retrying them.
-            if name == "groq" and model in {"llama-3.3-70b-versatile", "llama-3.1-8b-instant"}:
-                continue
             # OpenCode Zen paid endpoints require explicit paid consent.
             if name == "opencode" and not model.endswith("-free") and os.getenv("TELEGRAM_AI_ALLOW_PAID") != "1":
                 continue
@@ -170,10 +167,9 @@ async def _invoke(client, provider, model, prompt):
         if provider == "groq":
             url = "https://api.groq.com/openai/v1/chat/completions"
         else:
-            # Free OpenCode models use the legacy inference endpoint; premium Zen
-            # models can only be enabled with an explicit opt-in.
-            url = ("https://opencode.ai/inference/openai/v1/chat/completions"
-                   if model.endswith("-free") else "https://opencode.ai/zen/v1/chat/completions")
+            # OpenCode Zen documents both paid and -free compatible chat models.
+            # Non-free entries require the explicit opt-in in configured_models.
+            url = "https://opencode.ai/zen/v1/chat/completions"
         result = await client.post(
             url, headers={"Authorization": "Bearer " + key},
             json={"model": model, "messages": [{"role":"user", "content":prompt}],
@@ -214,7 +210,8 @@ def consensus(technical, results, attempted):
     model_threshold = max(minimum, math.ceil(len(valid)*0.67))
     approved = (
         initial == "OBSERVE" and direction in ("UP", "DOWN")
-        and len(valid) >= minimum and trend_agree >= model_threshold
+        and len(valid) >= minimum and (distinct >= 2 if strict else True)
+        and trend_agree >= model_threshold
         and candle_agree >= minimum and conflicting == 0
     )
     reason = (
